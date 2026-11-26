@@ -1275,6 +1275,129 @@ object Theme {
     }
 
     /**
+     * A themed select: a visible well showing the CURRENT value, which expands its options in
+     * place when tapped.
+     *
+     * **Inline, not a dialog.** A select that opens a system list is a hidden control: the
+     * options are not on screen until you commit to changing something, and the dialog is drawn
+     * in the platform's chrome rather than the app's paper. This expands under the well, inside
+     * the same card, so the choices read as part of the page and the current value is always
+     * visible above them.
+     *
+     * **One open at a time is the caller's job.** [onOpen] fires when the well is expanded so the
+     * screen can collapse a sibling select — two open selects in one list would make the page's
+     * height depend on two independent states.
+     */
+    fun select(
+        ctx: Context,
+        options: List<String>,
+        selectedIndex: Int,
+        enabled: Boolean = true,
+        onSelect: (Int) -> Unit,
+    ): FrameLayout {
+        require(options.isNotEmpty()) { "a select with no options cannot show a value" }
+        require(selectedIndex in options.indices) {
+            "selectedIndex $selectedIndex is outside ${options.indices} — a select cannot show a value it does not have"
+        }
+
+        val well = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(ctx, 10), dp(ctx, 6), dp(ctx, 8), dp(ctx, 6))
+            // SURFACE_VARIANT is the sunken fill: an input well, not a card.
+            background = outlined(ctx, SURFACE_VARIANT, RADIUS_CONTROL)
+            isClickable = enabled
+            isFocusable = enabled
+            contentDescription = "Current value ${options[selectedIndex]}. Tap to choose."
+        }
+        well.addView(TextView(ctx).apply {
+            text = options[selectedIndex]
+            textSize = TEXT_CAPTION_SP
+            setTextColor(if (enabled) ON_SURFACE else ON_SURFACE_VARIANT)
+            typeface = bodyFont(ctx)
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        well.addView(TextView(ctx).apply {
+            text = "▾"
+            textSize = TEXT_CAPTION_SP
+            setTextColor(ON_SURFACE_VARIANT)
+            setPadding(dp(ctx, 6), 0, 0, 0)
+        })
+
+        if (enabled) {
+            well.setOnClickListener { anchor ->
+                // **A PopupWindow, not an in-flow expansion.** Growing the menu inside the list
+                // changed the page height every time a select opened — rows below jumped, and a
+                // select near the bottom pushed content off-screen. A dropdown OVERLAYS: the list
+                // never reflows, which is what makes it behave like a select rather than an
+                // accordion.
+                //
+                // Its content is OUR drawable and OUR rows, so the overlay is still paper and ink;
+                // the only thing borrowed from the platform is the window, which is what positions
+                // it next to the well and dismisses it on an outside tap.
+                val menu = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(ctx, 4), dp(ctx, 4), dp(ctx, 4), dp(ctx, 4))
+                    background = card(ctx)
+                }
+                val popup = android.widget.PopupWindow(
+                    menu,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    true,
+                ).apply {
+                    isOutsideTouchable = true
+                    elevation = dpF(ctx, 8f)
+                }
+                options.forEachIndexed { index, label ->
+                    val chosen = index == selectedIndex
+                    val option = LinearLayout(ctx).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(dp(ctx, 8), dp(ctx, 8), dp(ctx, 12), dp(ctx, 8))
+                        background = outlined(
+                            ctx,
+                            if (chosen) SUCCESS_SURFACE else SURFACE,
+                            RADIUS_CONTROL,
+                        )
+                        isClickable = true
+                        isFocusable = true
+                        contentDescription = label + if (chosen) ", selected" else ""
+                        setOnClickListener {
+                            popup.dismiss()
+                            if (!chosen) onSelect(index)
+                        }
+                    }
+                    option.addView(radioDot(ctx, chosen))
+                    option.addView(TextView(ctx).apply {
+                        text = label
+                        textSize = TEXT_CAPTION_SP
+                        setTextColor(if (chosen) ON_SURFACE else ON_SURFACE_VARIANT)
+                        typeface = if (chosen) bodyFont(ctx, bold = true) else bodyFont(ctx)
+                    })
+                    menu.addView(option, LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ).apply { if (index != options.lastIndex) bottomMargin = dp(ctx, 2) })
+                }
+                // Alignment: the overlay starts at the well's left edge and is at least as wide,
+                // so it reads as belonging to that control rather than floating near it.
+                popup.width = maxOf(anchor.width, dp(ctx, 200))
+                popup.showAsDropDown(anchor, 0, dp(ctx, 4))
+            }
+        }
+
+        return FrameLayout(ctx).apply {
+            addView(well, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ))
+            // The well sizes itself to its text; the frame is only here so callers can put it in
+            // a row without the control claiming full width unexpectedly.
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+        }
+    }
+
+    /**
      * An on/off switch, drawn as paper with a sliding knob.
      *
      * **Why this returns a custom View and not a styled `SwitchCompat`.** Material's switch is a

@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.os.Bundle
 import android.view.ViewGroup
 import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.ScrollView
 import android.widget.Toast
 import com.mido.phonebridge.audit.AuditHealth
@@ -150,42 +151,104 @@ class ExceptionsActivity : Activity() {
      */
     private fun ruleRow(policy: Policy, rule: Rule): LinearLayout {
         val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = android.view.Gravity.CENTER_VERTICAL
+            orientation = LinearLayout.VERTICAL
             setPadding(Theme.dp(this@ExceptionsActivity, 12), Theme.dp(this@ExceptionsActivity, 10),
                 Theme.dp(this@ExceptionsActivity, 12), Theme.dp(this@ExceptionsActivity, 10))
             background = Theme.outlined(this@ExceptionsActivity, Theme.SURFACE, Theme.RADIUS_CONTROL)
         }
-        val label = Theme.text(
-            this,
-            // `secure (default)` because a stored SECURE and no rule behave
-            // identically. Saying so stops anyone hunting for a difference
-            // that does not exist.
-            "${rule.plugin} · ${rule.verb?.name?.lowercase() ?: "any"} — " +
-                rule.mode.name.lowercase() +
-                if (rule.mode == Mode.PARANOID) " (default)" else "",
-            13f
-        )
-        row.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
-        row.addView(
-            Theme.button(this, if (rule.mode == Mode.DONT_DISTURB) "→ secure" else "→ notify",
-                Theme.ButtonStyle.NEUTRAL, small = true) {
-                setRule(policy, Rule(rule.plugin, rule.verb, toggle(rule.mode)), "settings")
-            }
+        val line = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        line.addView(Theme.text(this, rule.plugin, 13f, Theme.ON_SURFACE))
+        line.addView(verbBadge(rule.verb))
+
+        // The mode is a select sitting IN the row: the current mode is visible in a well, and
+        // tapping it opens a dropdown OVER the list. It does not grow the page.
+        val modes = listOf(
+            "notify — 5s overlay",
+            "secure — fingerprint",
         )
-        row.addView(
-            Theme.button(this, "remove", Theme.ButtonStyle.NEUTRAL, small = true) {
+        val currentIndex = if (rule.mode == Mode.DONT_DISTURB) 0 else 1
+        val select = Theme.select(
+            this,
+            options = modes,
+            selectedIndex = currentIndex,
+            onSelect = { chosen ->
+                setRule(
+                    policy,
+                    Rule(rule.plugin, rule.verb, if (chosen == 0) Mode.DONT_DISTURB else Mode.PARANOID),
+                    "settings",
+                )
+            },
+        )
+        line.addView(select, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { marginStart = Theme.dp(this@ExceptionsActivity, 8) })
+
+        // **The × is the third choice.** "default — ask me" was an option in the select, which
+        // made removing a rule read as changing it. A rule either exists or it does not, so
+        // removal is its own control: a small × on the row, the same gesture the rest of the app
+        // uses for "take this away".
+        line.addView(Theme.text(this, "×", 20f, Theme.ON_SURFACE_VARIANT).apply {
+            gravity = android.view.Gravity.CENTER
+            contentDescription = "Remove this rule"
+            isClickable = true
+            isFocusable = true
+            setPadding(
+                Theme.dp(this@ExceptionsActivity, 10), 0,
+                Theme.dp(this@ExceptionsActivity, 2), 0,
+            )
+            setOnClickListener {
                 clearRule(policy, rule.plugin, rule.verb, "settings")
             }
-        )
-        // Same gap as every other list (Theme.ROW_GAP_DP). Set here because these rows are
-        // built by this screen rather than by Theme.statusRow.
+        }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        ))
+
+        row.addView(line, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        ))
         row.layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = Theme.dp(this@ExceptionsActivity, Theme.ROW_GAP_DP) }
         return row
+    }
+
+    /**
+     * The verb, as a small label with its own background.
+     *
+     * **A badge, not a word in the sentence.** The verb is the thing a rule scopes, so it has to
+     * be findable at a glance while scanning a list — inline text made `gmail · write` read as one
+     * phrase. `any` gets the warning tint because it is the broad rule: it covers verbs the row
+     * does not name, and an ANY rule mistaken for a narrow one is the expensive mistake here.
+     */
+    private fun verbBadge(verb: Verb?): TextView {
+        val broad = verb == null
+        return Theme.text(
+            this,
+            verb?.name?.lowercase() ?: "any",
+            // 13 is the type scale's floor (TypographyTest enforces it). The badge reads small
+            // because of its tint and padding, not because the glyphs are shrunken.
+            Theme.TEXT_CAPTION_SP,
+            if (broad) Theme.WARNING else Theme.ON_SURFACE_VARIANT,
+            mono = true,
+        ).apply {
+            setPadding(
+                Theme.dp(this@ExceptionsActivity, 6), Theme.dp(this@ExceptionsActivity, 2),
+                Theme.dp(this@ExceptionsActivity, 6), Theme.dp(this@ExceptionsActivity, 2),
+            )
+            background = Theme.outlined(
+                this@ExceptionsActivity,
+                if (broad) Theme.WARNING_SURFACE else Theme.SURFACE_VARIANT,
+                Theme.RADIUS_CONTROL,
+            )
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { marginStart = Theme.dp(this@ExceptionsActivity, 6) }
+        }
     }
 
     private fun toggle(mode: Mode): Mode =

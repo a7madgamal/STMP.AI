@@ -13,7 +13,7 @@ change from undoing it. Dates are on each heading; find a release's commit with
 `git log --oneline --grep "<version>"` — see the note below on why an entry cannot carry its own
 hash.
 
-Current build: **v0.53.6 (build 437)**.
+Current build: **v0.54.0 (build 441)**.
 
 ---
 
@@ -5975,10 +5975,31 @@ devDependencies. `node_modules/` is gitignored.
 - **Fixed: connecting an OAuth credential died with `identity_lookup_failed: userinfo HTTP 401`.** A credential consent asks only for its own scope (`chromewebstore`), and Google returns an `id_token` only when `openid` is present — so there was no identity, the fallback called userinfo, and that bearer had no `userinfo.email` scope. The credential consent now always includes `openid email`, which are identity rather than data and add nothing to the prompt beyond naming the account.
 - Recorded what Google granted rather than what was requested, so a stored scope set can no longer overstate access.
 
-## 0.53.6 (build 437) — 2026-11-21 — CURRENT
+## 0.53.6 (build 437) — 2026-11-21
 - **Fixed: the approval modal never named the Google account.** The gate passes the endpoint as `"$method $path"`, so the string begins `"GET /gmail/messages"` — and the predicate tested `startsWith("/gmail")`, which is false with a method in front. The account line was therefore never drawn on any Gmail, Calendar or Drive card, exactly the fact the human needs before approving. The resolver was always right; only the predicate was wrong. Reported by Mido on the card itself.
 - **Fixed: an account sign-in inherited the OAuth credential's client.** `PlayAuth.oauthTarget` is process-wide and was set when the OAuth screen ran a connect, but the account flow never cleared it. A subsequent ACCOUNT sign-in was minted against that credential's client and redeemed with its secret, so the stored refresh token belonged to a client the later account refresh did not name — `unauthorized_client` on the next Gmail call, which is what the second account hit after the store credential was connected.
 - New `IsGoogleRequestTest`: covers method-prefixed endpoints, bare paths, and the two near-misses that must NOT match (`/secrets/gmail-key`, a query string containing a route).
+
+## 0.53.7 (build 438) — 2026-11-21
+- **The exceptions list is one row, one control.** Each rule used to carry two buttons — "→ notify" and "remove" — so every row spent its width on the same pair and changing the mode took two taps (toggle, then confirm what you got). Tapping the row now opens the three choices as a list: default, notify, secure. The row is the control, and the mode it shows is the mode that applies.
+- **The verb is a small labelled chip with its own background**, not a word inside the sentence. `gmail · write — secure` read as one phrase; `gmail [write]   secure` can be scanned. `any` gets the warning tint because it is the broad rule — covering verbs the row does not name — and an ANY rule mistaken for a narrow one is the expensive mistake on this screen.
+- Badge text sits at `TEXT_CAPTION_SP` (13sp), the type scale's floor. `TypographyTest` failed the 11sp first draft, and the fix was the size, not the test: the chip reads small because of its tint and padding.
+
+## 0.53.8 (build 439) — 2026-11-21
+- **A real themed select control, `Theme.select`.** A visible well shows the current value; tapping it expands the options INLINE, under the well, inside the same card. The previous build opened an `AlertDialog`, which Mido rejected outright: a dialog is a hidden control in platform chrome, and the options are the decision here, so they must be on the page.
+- Each option carries a radio dot and a fill, so the chosen one is visible before you touch anything. Selecting collapses the menu and re-renders from stored policy, never from the tapped intent.
+- The exceptions row uses it for the mode: `default — ask me` / `notify — 5s overlay` / `secure — fingerprint`. Two buttons per row are gone; the row is now the plugin, the verb badge, and the select.
+
+## 0.53.9 (build 440) — 2026-11-21
+- **The select is a real dropdown now, and it no longer grows the list.** Expanding options in flow made the page taller on every open: rows below jumped and a select near the bottom pushed content off-screen. It is a `PopupWindow` anchored to the well, so it OVERLAYS and the list never reflows. The window is the platform's; the rows and the card inside it are the app's own drawable, so it is still paper and ink.
+- **Removing a rule is an × on the row, not an option in the select.** "default — ask me" made deletion read as another mode. A rule either exists or it does not, so it gets its own control. The select now carries the two modes a stored rule can actually hold: notify and secure.
+
+## 0.54.0 (build 441) — 2026-11-28 — CURRENT
+- **The upload approval card names the file, the size, and the host it goes to.** `/oauth/{name}/upload` inherited the CALL card, and that card reads the target from the request BODY — but on an upload the target and the part names are QUERY parameters and the body is the file. So the modal rendered `TARGET GET (no url)`: a verb the route never sends, and no destination. `URL("(no url)")` throws, so the HOST row disappeared silently as well, and nothing named the file or its size. Mido approved exactly that card on a 4.7 MB upload carrying a live bearer (2026-11-25) and could not tell which host received the bytes.
+- `describeRows` branches on the route template now and renders `UPLOAD`, `SIZE`, `TARGET POST <url>`, `HOST` (annotated when it is off the credential's allowlist), `AS PART`/`AS BODY`, `PARTS` and `TOKEN`. The size comes from the provider's own reported length, and reads "size unknown" or "not in the granted folder" rather than `0 B` — a wrong magnitude reads as a small, safe transfer, which is the defect `files` already fixed on device.
+- **Fixed: the upload body was BUFFERED, contradicting the comment that said it was not.** `streamsRequest` was never set on the route, so dispatch built the whole body into a String — a caller-supplied OOM before the gate. It is about memory, not leakage, which is why `files` carries both flags.
+- **Fixed: `field` and every key of `fields` were written verbatim into `Content-Disposition: form-data; name="…"`.** A `\r\n` ends the header block and starts a part of the caller's choosing; a bare `"` closes the quoted string. Both are now restricted to `[A-Za-z0-9_.-]`, checked PRE-GATE so a refused name costs no tap. A whitelist rather than escaping, because RFC 2046 allows nothing else in a field name. `MultipartNames` is a pure object so the boundary is unit-tested without a Context.
+- **A route may have its own card.** `Row` ownership stays with the plugin, but two routes of one plugin need not share a describer: `rowsFor(req, reads, writes)` was already per-route and both OAuth routes had bypassed it with a single override. No `Route.rows` field was added — dispatch, `pluginRows` and every plugin would have had to change for the same result in one branch.
 
 ## Keeping this file honest
 
