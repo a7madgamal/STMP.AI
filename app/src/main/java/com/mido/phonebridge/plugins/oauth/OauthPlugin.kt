@@ -105,13 +105,20 @@ class OauthPlugin(
                 ParamSpec(
                     "fields",
                     "Extra multipart text parts as a JSON object, e.g. {\"channel\":\"listed\"}. " +
-                        "Only valid together with 'field'.",
+                        "Only valid together with 'field'. Each part name is restricted to " +
+                        "[A-Za-z0-9_.-]; the parts are listed on the approval card.",
                 ),
             ),
             // The body IS the file: never buffered (a 200 MiB body in a String is an OOM) and never
             // audited (its first 32 KiB would be copied permanently into an append-only log).
             auditRequestBody = false,
             auditResponseBody = false,
+            // And the body is never BUFFERED. `auditRequestBody = false` is about leakage; this flag
+            // is about memory, and without it dispatch called `readRawBody` (`BridgeService.kt:1361`)
+            // and built the whole upload body into a String — a caller-supplied OOM before the gate,
+            // while the comment above claimed the opposite. Files sets both flags for the same two
+            // unrelated reasons (`FilesPlugin.kt:83`).
+            streamsRequest = true,
             aiSummary = false,
             validate = { req -> validateUpload(req) },
             needsVault = true,
@@ -123,8 +130,19 @@ class OauthPlugin(
      *
      * Implemented rather than left to `rowsFor`, because this is a POST whose rows matter for reads
      * as much as writes: a GET through this route still needs a target on the card.
+     *
+     * **An upload is a DIFFERENT route and gets a different card.** `describeRows` is per-plugin,
+     * and the body is not this plugin's only input: on `/oauth/{name}/upload` the target and the
+     * part names are QUERY parameters and the body is the file (`streamsRequest`), so the call card
+     * read the wrong place. It rendered `TARGET GET (no url)` — a verb the route never sends and no
+     * destination at all — and `URL("(no url)")` throws, so the HOST row silently disappeared.
+     * Mido approved exactly that card on a 4.7 MB Chrome upload carrying a live bearer
+     * (2026-11-25); the human could not tell which host received the bytes. Nothing named the file
+     * or its size either, which `FilesPlugin` has shown on its cards since 2026-10-21.
      */
     override fun describeRows(req: Req): List<ApprovalRow> {
+        if (req.path == "/oauth/{name}/upload") return uploadRows(req)
+
         val url = req.body.optString("url", "(no url)")
         val method = req.body.optString("method", "GET").uppercase()
         val rows = mutableListOf<ApprovalRow>()
@@ -158,6 +176,127 @@ class OauthPlugin(
             )
         )
         return rows
+    }
+
+    /**
+     * The card for an UPLOAD: the file that leaves, the exact host it goes to, and every part name
+     * that goes with it.
+     *
+     * Runs pre-gate, so it must not throw: a missing grant, an unreadable config or a name outside
+     * the folder is SAID on the card (the route then refuses it coded, before any modal opens in
+     * the grant case). `validateUpload` is what actually refuses.
+     */
+    private fun uploadRows(req: Req): List<ApprovalRow> {
+        val rows = mutableListOf<ApprovalRow>()
+        rows.add(ApprovalRow("CREDENTIAL", name, ApprovalRow.Style.NORMAL))
+
+        // The same file the handler will look up, through the same check — so the name on the card
+        // is a name that resolves, or the row says why it does not.
+        val path = req.query["path"]
+        if (path.isNullOrBlank()) {
+            rows.add(ApprovalRow("UPLOAD", "(no file named)", ApprovalRow.Style.WARN))
+        } else {
+            val checked = runCatching { store.requireName(path) }
+            checked.getOrNull()?.let { file ->
+                // **"Unknown" is not "zero".** The size comes from the provider, and 0 there means
+                // "not reported" as often as it means empty — claiming an empty file would read as
+                // a small, safe transfer (the defect FilesPlugin fixed on device: six cards said a
+                // 43 MB APK was 0 bytes).
+                val entry = runCatching { store.find(file) }.getOrNull()
+                val size = when {
+                    entry == null -> "not in the granted folder"
+                    entry.size <= 0L -> "size unknown"
+                    else -> humanSize(entry.size)
+                }
+                rows.add(ApprovalRow("UPLOAD", file, ApprovalRow.Style.WARN))
+                rows.add(ApprovalRow("SIZE", size, ApprovalRow.Style.NORMAL))
+            }
+            checked.exceptionOrNull()?.let { e ->
+                val why = (e as? PluginError)?.message ?: e.message.orEmpty()
+                rows.add(ApprovalRow("UPLOAD", path, ApprovalRow.Style.WARN, detail = why))
+            }
+        }
+
+        // WHERE it goes: the same three facts the call card shows, read from the query this time.
+        val url = req.query["url"].orEmpty()
+        if (url.isBlank()) {
+            rows.add(ApprovalRow("TARGET", "POST (no url)", ApprovalRow.Style.MONO))
+        } else {
+            rows.add(ApprovalRow("TARGET", "POST $url", ApprovalRow.Style.MONO))
+            val host = runCatching { URL(url).host }.getOrNull()
+            rows.add(
+                if (host.isNullOrBlank()) {
+                    ApprovalRow("HOST", "unreadable url", ApprovalRow.Style.WARN)
+                } else {
+                    ApprovalRow(
+                        "HOST",
+                        host,
+                        ApprovalRow.Style.WARN,
+                        detail = if (runCatching { hostAllowed(host) }.getOrDefault(false)) {
+                            ""
+                        } else {
+                            "not on this credential's allowlist — the route refuses this"
+                        },
+                    )
+                }
+            )
+        }
+
+        // WHAT ELSE TRAVELS. Part names were invisible on the card, so an injected CRLF part would
+        // have been approved unseen; `requireToken` now refuses those names, and this row shows the
+        // ones that remain.
+        val field = req.query["field"]?.takeIf { it.isNotBlank() }
+        if (!field.isNullOrBlank()) {
+            rows.add(ApprovalRow("AS PART", field, ApprovalRow.Style.MONO))
+        } else {
+            rows.add(
+                ApprovalRow(
+                    "AS BODY",
+                    "the file is the whole body (raw upload)",
+                    ApprovalRow.Style.NORMAL,
+                )
+            )
+        }
+        val extras = req.query["fields"]?.takeIf { it.isNotBlank() }
+        if (extras != null && field.isNullOrBlank()) {
+            rows.add(ApprovalRow("PARTS", "'fields' needs 'field' — the route refuses this", ApprovalRow.Style.WARN))
+        }
+        if (extras != null && !field.isNullOrBlank()) {
+            val names = runCatching { parseFields(extras).map { it.first } }
+            names.getOrNull()?.let { list ->
+                rows.add(
+                    ApprovalRow(
+                        "PARTS",
+                        if (list.isEmpty()) "(none)" else list.joinToString(", "),
+                        ApprovalRow.Style.NORMAL,
+                    )
+                )
+            }
+            names.exceptionOrNull()?.let { e ->
+                rows.add(ApprovalRow("PARTS", "invalid: ${e.message}", ApprovalRow.Style.WARN))
+            }
+        }
+        rows.add(ApprovalRow("TOKEN", "sent as the Authorization: Bearer header", ApprovalRow.Style.NORMAL))
+        return rows
+    }
+
+    /** Whether the credential's own allowlist covers [host]. Card-only; the route refuses for real. */
+    private fun hostAllowed(host: String): Boolean =
+        HostAllowlist.allows(SecretVault.meta(ctx, OauthStore.vaultName(name)).hosts, host)
+
+    private fun humanSize(bytes: Long): String {
+        if (bytes < 0) return "size unknown"
+        if (bytes < 1024) return "$bytes B"
+        val units = listOf("KiB", "MiB", "GiB", "TiB")
+        var value = bytes.toDouble() / 1024.0
+        var unit = 0
+        while (value >= 1024.0 && unit < units.size - 1) {
+            value /= 1024.0
+            unit++
+        }
+        val rounded = Math.round(value * 10.0) / 10.0
+        val text = if (rounded == Math.floor(rounded)) rounded.toLong().toString() else rounded.toString()
+        return "$text ${units[unit]}"
     }
 
     override fun status(): PluginStatus {
@@ -259,7 +398,11 @@ class OauthPlugin(
             )
         }
 
-        val field = req.query["field"]?.takeIf { it.isNotBlank() }
+        // Sanitised HERE, not at the write: a part name is interpolated straight into a multipart
+        // header line, so a CRLF or a quote in the caller's value would inject headers or extra
+        // parts. Validating before the connection also means a bad name can never cost the human a
+        // card for a request that cannot be sent (`validateUpload` runs pre-gate and refuses first).
+        val field = MultipartNames.requireToken(req.query["field"]?.takeIf { it.isNotBlank() }, "field")
         val extras = req.query["fields"]?.takeIf { it.isNotBlank() }
         if (field == null && extras != null) {
             throw PluginError(
@@ -296,14 +439,15 @@ class OauthPlugin(
                     // Text parts FIRST: a provider that reads the file part and then stops parsing
                     // would otherwise never see `channel`/`license`.
                     for ((k, v) in textParts) {
+                        val part = MultipartNames.requireToken(k, "fields")
                         sink.write(
-                            "--$boundary\r\nContent-Disposition: form-data; name=\"${k}\"\r\n\r\n$v\r\n"
+                            "--$boundary\r\nContent-Disposition: form-data; name=\"$part\"\r\n\r\n$v\r\n"
                                 .toByteArray(StandardCharsets.UTF_8)
                         )
                     }
                     sink.write(
                         (
-                            "--$boundary\r\nContent-Disposition: form-data; name=\"$field\"; " +
+                            "--$boundary\r\nContent-Disposition: form-data; name=\"${MultipartNames.requireToken(field, "field")}\"; " +
                                 "filename=\"$file\"\r\nContent-Type: application/octet-stream\r\n\r\n"
                             ).toByteArray(StandardCharsets.UTF_8)
                     )
@@ -365,14 +509,18 @@ class OauthPlugin(
         }
     }
 
-    /** `fields` is a small JSON object of text parts. */
+    /**
+     * `fields` is a small JSON object of text parts. Every part NAME is checked here as well as at
+     * the write, because this is what the card renders and the card must not show a name the send
+     * would refuse.
+     */
     private fun parseFields(raw: String): List<Pair<String, String>> {
         val o = try {
             JSONObject(raw)
         } catch (e: Exception) {
             throw PluginError("bad_request", "'fields' must be a JSON object of text parts")
         }
-        return o.keys().asSequence().map { it to o.getString(it) }.toList()
+        return o.keys().asSequence().map { MultipartNames.requireToken(it, "fields")!! to o.getString(it) }.toList()
     }
 
     // --- validation -----------------------------------------------------------
@@ -437,6 +585,11 @@ class OauthPlugin(
         }
         store.requireName(requireParam(req, "path"))
         requireHttpsHost(requireParam(req, "url"))
+        // Same rule the handler enforces, run BEFORE the card: a part name carrying a CRLF would
+        // inject multipart headers, and a request that can only end in `bad_request` must not cost
+        // a human a tap.
+        MultipartNames.requireToken(req.query["field"]?.takeIf { it.isNotBlank() }, "field")
+        req.query["fields"]?.takeIf { it.isNotBlank() }?.let { parseFields(it) }
         val hosts = try {
             SecretVault.meta(ctx, OauthStore.vaultName(name)).hosts
         } catch (e: Exception) {
@@ -501,6 +654,48 @@ class OauthPlugin(
         const val UPLOAD_READ_TIMEOUT_MS = 300_000
         const val MAX_RESPONSE_BYTES = 64 * 1024
     }
+}
+
+/**
+ * The characters a multipart part name may contain — the ONE place that decides it.
+ *
+ * Pure and in its own file because it is a security boundary, not a formatting helper: the answer
+ * is checked pre-gate by a unit test, and a test that needs a `Plugin` and a `Context` would not
+ * be run.
+ */
+object MultipartNames {
+
+/**
+ * A multipart part name, or null when absent — the ONLY characters allowed in one.
+ *
+ * **Why a whitelist rather than escaping.** `field` and every key of `fields` are interpolated
+ * verbatim into `Content-Disposition: form-data; name="…"` (`OauthPlugin.kt` upload writer). A
+ * `\r\n` in one of them ends the header block and starts a part of the caller's choosing — an
+ * extra file, a rewritten `filename`, anything the provider's parser accepts — and a bare `"`
+ * closes the quoted string. Escaping would have to be exactly right for every provider's
+ * parser; refusing the four characters that carry that meaning is not. RFC 2046 restricts
+ * field names to ASCII tokens anyway, so nothing legitimate is lost.
+ */
+fun requireToken(raw: String?, key: String): String? {
+    if (raw == null) return null
+    if (raw.isEmpty()) return null
+    val bad = raw.firstOrNull { !(it.isLetterOrDigit() && it.code < 128) && it != '_' && it != '.' && it != '-' }
+    if (bad != null) {
+        throw PluginError(
+            "bad_request",
+            "'$key' may only contain A-Z a-z 0-9 _ . - (got '${bad.escape()}'); a part name is " +
+                "written into a multipart header, so anything else could inject parts"
+        )
+    }
+    return raw
+}
+
+private fun Char.escape(): String = when (this) {
+    '\r' -> "\\r"
+    '\n' -> "\\n"
+    '\t' -> "\\t"
+    else -> if (code < 32) "\\u%04x".format(code) else toString()
+}
 }
 
 /** Reads whether the caller wrote the broker's placeholder anywhere. */
