@@ -110,6 +110,11 @@ class JwtPlugin(
                         "Only valid together with 'field'. Part names are restricted to " +
                         "[A-Za-z0-9_.-]; each one is listed on the approval card.",
                 ),
+                ParamSpec(
+                    "method",
+                    "POST (default), PATCH or PUT. A store that ATTACHES a file to an existing " +
+                        "record needs PATCH, not POST — AMO's version source upload is PATCH.",
+                ),
             ),
             // Two independent flags, two unrelated reasons, exactly as `files` has them:
             //   streamsRequest     -> MEMORY. Without it dispatch buffers the whole body into a
@@ -266,11 +271,21 @@ class JwtPlugin(
             }
         }
 
+        val method = runCatching { uploadMethod(req) }.getOrNull() ?: "POST"
         val url = req.query["url"].orEmpty()
         if (url.isBlank()) {
-            rows.add(ApprovalRow("TARGET", "POST (no url)", ApprovalRow.Style.MONO))
+            rows.add(ApprovalRow("TARGET", "$method (no url)", ApprovalRow.Style.MONO))
         } else {
-            rows.add(ApprovalRow("TARGET", "POST $url", ApprovalRow.Style.MONO))
+            rows.add(ApprovalRow("TARGET", "$method $url", ApprovalRow.Style.MONO))
+            // A PATCH is an ATTACH-or-EDIT, a POST is a CREATE. The human is told which, because the
+            // same URL carries both meanings and only one of them makes a new record.
+            rows.add(
+                ApprovalRow(
+                    "VERB",
+                    if (method == "POST") "POST — creates or replaces" else "$method — attaches to an existing record",
+                    if (method == "POST") ApprovalRow.Style.NORMAL else ApprovalRow.Style.WARN,
+                )
+            )
             val host = runCatching { URL(url).host }.getOrNull()
             rows.add(
                 if (host.isNullOrBlank()) {
@@ -358,6 +373,8 @@ class JwtPlugin(
     private fun validateUpload(req: Req) {
         store.requireName(requireParam(req, "path"))
         val host = requireHttpsHost(requireParam(req, "url"))
+        // The verb is checked BEFORE the card: a 405 arrives only after the whole archive is sent,
+        // so a request that can never succeed must not cost a tap or 6 MB of transfer.
         val hosts = try {
             SecretVault.meta(ctx, JwtStore.vaultName(name)).hosts
         } catch (e: Exception) {
@@ -371,6 +388,7 @@ class JwtPlugin(
         }
         MultipartNames.requireToken(req.query["field"]?.takeIf { it.isNotBlank() }, "field")
         req.query["fields"]?.takeIf { it.isNotBlank() }?.let { parseFields(it) }
+        uploadMethod(req)
 
         // A grant is not caller input, but a request that can only end in `no_folder_granted` costs
         // the same tap as any other guaranteed failure.
@@ -389,6 +407,30 @@ class JwtPlugin(
     private fun requireParam(req: Req, key: String): String =
         req.query[key]?.takeIf { it.isNotBlank() }
             ?: throw PluginError("bad_request", "'$key' is required")
+
+    /**
+     * The HTTP method an upload is sent with — POST unless the caller names another.
+     *
+     * **Why this is a parameter and not a constant.** A store splits "new record" from "attach a
+     * file to a record that already exists" across two verbs on the SAME url: AMO creates a version
+     * with `POST /versions/` and attaches its source with `PATCH /versions/<v>/`. Hard-coding POST
+     * made the second call a guaranteed `405 Method POST not allowed` — arriving only after the
+     * whole archive had been streamed, which is the worst time to learn the verb is wrong.
+     *
+     * The whitelist is deliberately three verbs. GET/HEAD carry no body, and DELETE here would be an
+     * upload route asking to destroy the thing it was pointed at; both are refused rather than sent.
+     */
+    private fun uploadMethod(req: Req): String {
+        val raw = req.query["method"]?.takeIf { it.isNotBlank() } ?: return "POST"
+        val method = raw.trim().uppercase()
+        if (method !in UPLOAD_METHODS) {
+            throw PluginError(
+                "bad_request",
+                "'method' must be one of ${UPLOAD_METHODS.joinToString(", ")} (got '$raw')"
+            )
+        }
+        return method
+    }
 
     private fun requireHttpsHost(raw: String): String {
         if (raw.isBlank()) throw PluginError("bad_request", "missing 'url'")
@@ -472,7 +514,7 @@ class JwtPlugin(
         }
 
         val conn = (URL(target).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
+            requestMethod = uploadMethod(req)
             connectTimeout = UPLOAD_CONNECT_TIMEOUT_MS
             readTimeout = UPLOAD_READ_TIMEOUT_MS
             // Never follow a redirect with a signed token attached — the same rule the broker holds
@@ -588,6 +630,14 @@ class JwtPlugin(
 
         /** AMO's validation report fits; a longer one truncates, so read errors from the body. */
         const val MAX_RESPONSE_BYTES = 64 * 1024
+
+        /**
+         * The only verbs an upload may be sent with.
+         *
+         * GET/HEAD carry no body, and DELETE would be an upload route pointed at destroying what it
+         * was given, so both are refused rather than quietly sent.
+         */
+        val UPLOAD_METHODS = setOf("POST", "PATCH", "PUT")
     }
 
     override fun status(): PluginStatus {

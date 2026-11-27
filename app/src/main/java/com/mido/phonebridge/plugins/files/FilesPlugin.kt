@@ -187,9 +187,12 @@ class FilesPlugin(private val ctx: Context) : Plugin {
 
         var written = 0L
         try {
-            val out = ctx.contentResolver.openOutputStream(created)
+            // try/finally with an explicit close, not `use`: [Recycle] is an ERROR in this project
+            // (see app/build.gradle.kts) and its check recognises a direct close() on the variable,
+            // not the stdlib `use` extension. A suppression would hide the next real leak.
+            val sink = ctx.contentResolver.openOutputStream(created)
                 ?: throw PluginError("internal_error", "the provider refused to write '$name'")
-            out.use { sink ->
+            try {
                 // Bounded by a counting loop, never readBytes(): at 200 MiB a buffered body is an
                 // OOM, and an OOM mid-write leaves a truncated file that reports success.
                 val buf = ByteArray(64 * 1024)
@@ -201,6 +204,8 @@ class FilesPlugin(private val ctx: Context) : Plugin {
                     written += n
                 }
                 sink.flush()
+            } finally {
+                sink.close()
             }
         } catch (e: Exception) {
             val removed = UploadRollback.remove(ctx, created)

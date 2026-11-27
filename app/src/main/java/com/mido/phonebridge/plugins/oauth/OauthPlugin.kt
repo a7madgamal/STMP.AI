@@ -108,6 +108,11 @@ class OauthPlugin(
                         "Only valid together with 'field'. Each part name is restricted to " +
                         "[A-Za-z0-9_.-]; the parts are listed on the approval card.",
                 ),
+                ParamSpec(
+                    "method",
+                    "POST (default), PATCH or PUT. A store that ATTACHES a file to an existing " +
+                        "record needs PATCH, not POST.",
+                ),
             ),
             // The body IS the file: never buffered (a 200 MiB body in a String is an OOM) and never
             // audited (its first 32 KiB would be copied permanently into an append-only log).
@@ -218,11 +223,19 @@ class OauthPlugin(
         }
 
         // WHERE it goes: the same three facts the call card shows, read from the query this time.
+        val method = runCatching { uploadMethod(req) }.getOrNull() ?: "POST"
         val url = req.query["url"].orEmpty()
         if (url.isBlank()) {
-            rows.add(ApprovalRow("TARGET", "POST (no url)", ApprovalRow.Style.MONO))
+            rows.add(ApprovalRow("TARGET", "$method (no url)", ApprovalRow.Style.MONO))
         } else {
-            rows.add(ApprovalRow("TARGET", "POST $url", ApprovalRow.Style.MONO))
+            rows.add(ApprovalRow("TARGET", "$method $url", ApprovalRow.Style.MONO))
+            rows.add(
+                ApprovalRow(
+                    "VERB",
+                    if (method == "POST") "POST — creates or replaces" else "$method — attaches to an existing record",
+                    if (method == "POST") ApprovalRow.Style.NORMAL else ApprovalRow.Style.WARN,
+                )
+            )
             val host = runCatching { URL(url).host }.getOrNull()
             rows.add(
                 if (host.isNullOrBlank()) {
@@ -416,7 +429,7 @@ class OauthPlugin(
         val textParts = if (extras != null) parseFields(extras) else emptyList()
 
         val conn = (URL(target).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
+            requestMethod = uploadMethod(req)
             connectTimeout = UPLOAD_CONNECT_TIMEOUT_MS
             readTimeout = UPLOAD_READ_TIMEOUT_MS
             // **Never follow a redirect with a bearer token attached.** The broker refuses this for
@@ -590,6 +603,9 @@ class OauthPlugin(
         // a human a tap.
         MultipartNames.requireToken(req.query["field"]?.takeIf { it.isNotBlank() }, "field")
         req.query["fields"]?.takeIf { it.isNotBlank() }?.let { parseFields(it) }
+        // The verb is checked before the card too: a 405 only surfaces after the whole archive has
+        // been streamed, so a wrong method must cost neither a tap nor the transfer.
+        uploadMethod(req)
         val hosts = try {
             SecretVault.meta(ctx, OauthStore.vaultName(name)).hosts
         } catch (e: Exception) {
@@ -624,6 +640,27 @@ class OauthPlugin(
         req.query[key]?.takeIf { it.isNotBlank() }
             ?: throw PluginError("bad_request", "'$key' is required")
 
+    /**
+     * The HTTP method an upload is sent with — POST unless the caller names another.
+     *
+     * A store splits "new record" from "attach a file to an existing one" across two verbs on the
+     * SAME url (AMO: `POST /versions/` creates, `PATCH /versions/<v>/` attaches source). Hard-coding
+     * POST turned the attach into a guaranteed `405` that arrived only after the archive was already
+     * streamed. Whitelisted to three verbs: GET/HEAD carry no body, and DELETE would be an upload
+     * route asking to destroy the record it was pointed at.
+     */
+    private fun uploadMethod(req: Req): String {
+        val raw = req.query["method"]?.takeIf { it.isNotBlank() } ?: return "POST"
+        val method = raw.trim().uppercase()
+        if (method !in UPLOAD_METHODS) {
+            throw PluginError(
+                "bad_request",
+                "'method' must be one of ${UPLOAD_METHODS.joinToString(", ")} (got '$raw')"
+            )
+        }
+        return method
+    }
+
     private fun readBounded(stream: java.io.InputStream, max: Int): String {
         BufferedInputStream(stream).use { input ->
             val buf = ByteArray(8 * 1024)
@@ -652,6 +689,9 @@ class OauthPlugin(
 
         const val UPLOAD_CONNECT_TIMEOUT_MS = 20_000
         const val UPLOAD_READ_TIMEOUT_MS = 300_000
+
+        /** The only verbs an upload may be sent with. GET/HEAD carry no body; DELETE destroys. */
+        val UPLOAD_METHODS = setOf("POST", "PATCH", "PUT")
         const val MAX_RESPONSE_BYTES = 64 * 1024
     }
 }

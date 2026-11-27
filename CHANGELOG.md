@@ -13,7 +13,7 @@ change from undoing it. Dates are on each heading; find a release's commit with
 `git log --oneline --grep "<version>"` — see the note below on why an entry cannot carry its own
 hash.
 
-Current build: **v0.55.1 (build 443)**.
+Current build: **v0.55.2 (build 444)**.
 
 ---
 
@@ -6011,10 +6011,16 @@ devDependencies. `node_modules/` is gitignored.
 - `contractVersion` 8 → 9: a route was added and a caller's cached route set is now incomplete. `HelpContractTest` caught it, which is the point of the pin.
 - Three new error codes, registered so `/help` can document them: `jwt_upload_refused`, `jwt_upload_timeout`, `jwt_upload_failed`. `no_folder_granted`'s message no longer names only the OAuth screen, since it now covers two plugins.
 
-## 0.55.1 (build 443) — 2026-11-28 — CURRENT
+## 0.55.1 (build 443) — 2026-11-28
 - **Fixed: `/jwt/{name}/upload` could never run, because the JWT screen had no folder grant.** The route reads a package from the plugin's own SAF grant (`jwt_grant`), and `JwtActivity` had no folder section at all — so the first request answered `no_folder_granted` with nowhere on the phone to fix it. Reported by Mido the moment he tried: *"can't find this grant route"*. The release was mine and the gap was mine: I shipped the route without its precondition UI.
 - The JWT screen now has an **Upload folder** section, mirroring the OAuth screen's: the REAL granted folder read back from the provider (not the expected constant), a warning when it is a different tree than `Downloads/STMP`, the "this grant belongs to this screen only" sentence, and GRANT/CHANGE FOLDER opening `ACTION_OPEN_DOCUMENT_TREE`.
 - `jwt_grant`, not `oauth_grant` and not `files_grant`: a grant belongs to one plugin, and sharing it would make turning the OAuth plugin off break JWT uploads — a failure nobody would connect to that toggle.
+
+## 0.55.2 (build 444) — 2026-11-27 — CURRENT
+- **Fixed: an upload could only ever be a `POST`, which made attaching a file to an existing record impossible.** AMO splits the two verbs over the same URL: `POST /versions/` creates a version, and `PATCH /versions/<v>/` attaches that version's source archive. Both upload routes hard-coded `requestMethod = "POST"`, so the attach answered `405 Method POST not allowed` — after the whole archive had already been streamed, which is the worst possible moment to learn the verb was wrong.
+- `method` is now a declared query parameter on `POST /jwt/{name}/upload` and `POST /oauth/{name}/upload`: `POST` by default, allowing `POST`, `PATCH` or `PUT`. `GET`/`HEAD` are refused (no body to send) and so is `DELETE` (an upload route must not ask to destroy the record it was pointed at).
+- The verb is checked **pre-gate** alongside the host and part-name checks, so a wrong method costs neither a tap nor a transfer, and the approval card shows `VERB` — a `PATCH` is an attach, a `POST` creates or replaces, and only one of those makes a new record.
+- Fixed three `[Recycle]` lint errors that predate this change, in `FilesPlugin` and `FilesStore`: an `OutputStream` and two `Cursor`s were closed through the stdlib `use` extension, which the check does not recognise. Each is now an explicit `close()` in a `finally`, so the leak is actually fixed rather than the check silenced.
 
 ## Keeping this file honest
 

@@ -145,11 +145,19 @@ class FilesStore(
     fun rootLabel(): String? = try {
         val root = root()
         val docUri = DocumentsContract.buildDocumentUriUsingTree(root, rootDocId())
-        ctx.contentResolver.query(
+        // try/finally with an explicit close: [Recycle] is an ERROR in this project and its check
+        // recognises a direct close() on the variable, not the stdlib `use` extension. Silencing it
+        // would then miss the next genuinely unclosed cursor.
+        val cursor = ctx.contentResolver.query(
             docUri,
             arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
             null, null, null,
-        )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        ) ?: return null
+        try {
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        } finally {
+            cursor.close()
+        }
     } catch (e: Exception) {
         com.mido.phonebridge.Debug.log("files: could not read the granted folder's name: ${e.message}")
         null
@@ -172,8 +180,11 @@ class FilesStore(
             DocumentsContract.Document.COLUMN_SIZE,
             DocumentsContract.Document.COLUMN_LAST_MODIFIED,
         )
-        ctx.contentResolver.query(children, projection, null, null, null)?.use { c ->
-            while (c.moveToNext()) {
+        val cursor = ctx.contentResolver.query(children, projection, null, null, null)
+        if (cursor == null) return emptyList()
+        try {
+            while (cursor.moveToNext()) {
+                val c = cursor
                 val docId = c.getString(0) ?: continue
                 val name = c.getString(1) ?: continue
                 val mime = c.getString(2).orEmpty()
@@ -190,6 +201,8 @@ class FilesStore(
                     )
                 )
             }
+        } finally {
+            cursor.close()
         }
         return out.sortedBy { it.name.lowercase() }
     }
