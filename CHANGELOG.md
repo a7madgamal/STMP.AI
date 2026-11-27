@@ -13,7 +13,7 @@ change from undoing it. Dates are on each heading; find a release's commit with
 `git log --oneline --grep "<version>"` — see the note below on why an entry cannot carry its own
 hash.
 
-Current build: **v0.55.0 (build 442)**.
+Current build: **v0.55.1 (build 443)**.
 
 ---
 
@@ -6001,7 +6001,7 @@ devDependencies. `node_modules/` is gitignored.
 - **Fixed: `field` and every key of `fields` were written verbatim into `Content-Disposition: form-data; name="…"`.** A `\r\n` ends the header block and starts a part of the caller's choosing; a bare `"` closes the quoted string. Both are now restricted to `[A-Za-z0-9_.-]`, checked PRE-GATE so a refused name costs no tap. A whitelist rather than escaping, because RFC 2046 allows nothing else in a field name. `MultipartNames` is a pure object so the boundary is unit-tested without a Context.
 - **A route may have its own card.** `Row` ownership stays with the plugin, but two routes of one plugin need not share a describer: `rowsFor(req, reads, writes)` was already per-route and both OAuth routes had bypassed it with a single override. No `Route.rows` field was added — dispatch, `pluginRows` and every plugin would have had to change for the same result in one branch.
 
-## 0.55.0 (build 442) — 2026-11-28 — CURRENT
+## 0.55.0 (build 442) — 2026-11-28
 - **New route: `POST /jwt/{name}/upload`.** An upload as a signed-JWT credential, with the credential's OWN host allowlist from the vault, `requireName` blocking traversal, and its own SAF grant (`jwt_grant`) rather than the OAuth plugin's — the same "each plugin owns its grant" rule the OAuth plugin established.
 - **Why a route and not a caller-supplied header.** Letting the caller pass `Authorization` on the existing upload would decouple the token from the allowlist the route checks, and the allowlist is the only thing that makes naming a host meaningful. Here the token and its hosts come from one vault entry.
 - The token is a HEADER: `bodyWithToken` and the broker's `***` placeholder exist for a JSON body, and an upload's body is the file. Header is `Authorization: <scheme> <token>` from the entry, never overwritten by the caller.
@@ -6010,6 +6010,11 @@ devDependencies. `node_modules/` is gitignored.
 - Part names go through the same `MultipartNames` whitelist as the OAuth upload, checked pre-gate so a refused name costs no tap.
 - `contractVersion` 8 → 9: a route was added and a caller's cached route set is now incomplete. `HelpContractTest` caught it, which is the point of the pin.
 - Three new error codes, registered so `/help` can document them: `jwt_upload_refused`, `jwt_upload_timeout`, `jwt_upload_failed`. `no_folder_granted`'s message no longer names only the OAuth screen, since it now covers two plugins.
+
+## 0.55.1 (build 443) — 2026-11-28 — CURRENT
+- **Fixed: `/jwt/{name}/upload` could never run, because the JWT screen had no folder grant.** The route reads a package from the plugin's own SAF grant (`jwt_grant`), and `JwtActivity` had no folder section at all — so the first request answered `no_folder_granted` with nowhere on the phone to fix it. Reported by Mido the moment he tried: *"can't find this grant route"*. The release was mine and the gap was mine: I shipped the route without its precondition UI.
+- The JWT screen now has an **Upload folder** section, mirroring the OAuth screen's: the REAL granted folder read back from the provider (not the expected constant), a warning when it is a different tree than `Downloads/STMP`, the "this grant belongs to this screen only" sentence, and GRANT/CHANGE FOLDER opening `ACTION_OPEN_DOCUMENT_TREE`.
+- `jwt_grant`, not `oauth_grant` and not `files_grant`: a grant belongs to one plugin, and sharing it would make turning the OAuth plugin off break JWT uploads — a failure nobody would connect to that toggle.
 
 ## Keeping this file honest
 

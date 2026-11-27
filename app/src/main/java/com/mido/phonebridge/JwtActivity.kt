@@ -16,6 +16,8 @@ import android.widget.TextView
 import android.widget.Toast
 import com.mido.phonebridge.core.PluginError
 import com.mido.phonebridge.core.SecretVault
+import com.mido.phonebridge.core.StmpFolder
+import com.mido.phonebridge.plugins.files.FilesStore
 import com.mido.phonebridge.plugins.jwt.JwtEntry
 import com.mido.phonebridge.plugins.jwt.JwtRules
 import com.mido.phonebridge.plugins.jwt.JwtSigners
@@ -46,6 +48,20 @@ class JwtActivity : Activity() {
 
     private lateinit var listContainer: LinearLayout
     private lateinit var header: TextView
+    private lateinit var folderContainer: LinearLayout
+
+    /**
+     * This screen's OWN folder grant.
+     *
+     * **Not `oauth_grant`, not `files_grant`.** The JWT upload route reads a package from a folder,
+     * and a grant belongs to ONE plugin — the same rule `OauthActivity` follows. Sharing the stored
+     * tree URI would make turning the OAuth plugin off break JWT uploads, which is a failure nobody
+     * would connect to that toggle. The folder NAME is shared ([StmpFolder.PATH]).
+     *
+     * This screen had no folder section at all when `/jwt/{name}/upload` shipped, so the route
+     * refused with `no_folder_granted` and there was nowhere to fix it. Reported by Mido, 2026-11-27.
+     */
+    private lateinit var store: FilesStore
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -55,6 +71,8 @@ class JwtActivity : Activity() {
             WindowManager.LayoutParams.FLAG_SECURE,
             WindowManager.LayoutParams.FLAG_SECURE,
         )
+
+        store = FilesStore(this, grantPrefs = GRANT_PREFS)
 
         val pad = Theme.dp(this, Theme.SCREEN_GUTTER_DP)
         val root = LinearLayout(this).apply {
@@ -92,6 +110,10 @@ class JwtActivity : Activity() {
             ).apply { setPadding(0, Theme.dp(this@JwtActivity, 14), 0, 0) },
         )
 
+        content.addView(Theme.sectionHeader(this, "Upload folder"))
+        folderContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(folderContainer)
+
         root.addView(scroll)
         setContentView(Theme.inset(root))
         render()
@@ -111,6 +133,7 @@ class JwtActivity : Activity() {
                 "Existing credentials are listed below."
         }
 
+        renderFolder()
         listContainer.removeAllViews()
         val names = try {
             JwtStore.names(this)
@@ -132,6 +155,118 @@ class JwtActivity : Activity() {
             listContainer.addView(credentialCard(name, entry))
         }
     }
+
+    /**
+     * The upload folder, and its grant state.
+     *
+     * **Named as this screen's own.** A human who grants a folder here and then finds the Files
+     * plugin still saying "no folder" needs the sentence to say these are separate — otherwise the
+     * two screens look like they disagree about the same thing.
+     */
+    private fun renderFolder() {
+        folderContainer.removeAllViews()
+        // **The REAL folder, asked of the provider — not the expected one.** A label that echoes the
+        // constant tells you what the app WANTS, not what it HAS, and that difference is exactly
+        // what breaks an upload (`file_not_found` from a package that is sitting in another tree).
+        val grantedLabel = try {
+            store.root()
+            store.rootLabel()
+        } catch (e: FilesStore.NotGranted) {
+            null
+        } catch (e: Exception) {
+            null
+        }
+        val granted = grantedLabel != null || runCatching { store.root() }.isSuccess
+
+        if (!granted) {
+            folderContainer.addView(
+                Theme.text(
+                    this,
+                    "no folder granted — uploads will refuse until one is chosen",
+                    Theme.TEXT_DETAIL_SP, Theme.WARNING,
+                )
+            )
+        } else {
+            folderContainer.addView(
+                Theme.text(
+                    this,
+                    "granted: ${grantedLabel ?: "(name unavailable)"}",
+                    Theme.TEXT_DETAIL_SP, Theme.ON_SURFACE_VARIANT,
+                ).apply { typeface = Theme.monoFont(this@JwtActivity) }
+            )
+            if (grantedLabel != null && !grantedLabel.equals(StmpFolder.LAST_SEGMENT, ignoreCase = true)) {
+                folderContainer.addView(
+                    Theme.text(
+                        this,
+                        "uploads are expected from ${StmpFolder.PATH} — this is a different folder",
+                        Theme.TEXT_CAPTION_SP, Theme.WARNING,
+                    ).apply { setPadding(0, Theme.dp(this@JwtActivity, 4), 0, 0) }
+                )
+            }
+        }
+
+        folderContainer.addView(
+            Theme.text(
+                this,
+                "An upload reads a package from this folder. This grant belongs to the JWT screen " +
+                    "only: the OAuth and Files screens each have their own, so turning one off does " +
+                    "not break the others.",
+                Theme.TEXT_CAPTION_SP, Theme.ON_SURFACE_VARIANT,
+            ).apply { setPadding(0, Theme.dp(this@JwtActivity, 4), 0, Theme.dp(this@JwtActivity, 8)) }
+        )
+
+        val btn = Theme.button(
+            this,
+            if (granted) "CHANGE FOLDER" else "GRANT FOLDER",
+            if (granted) Theme.ButtonStyle.NEUTRAL else Theme.ButtonStyle.SUCCESS,
+        ) { pickFolder() }
+        btn.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        )
+        folderContainer.addView(btn)
+    }
+
+    /**
+     * Open the system picker for a FOLDER.
+     *
+     * `ACTION_OPEN_DOCUMENT_TREE`, not `ACTION_OPEN_DOCUMENT`: only a tree grant supports reading
+     * back a file an upload wrote, which is what this folder is for.
+     */
+    private fun pickFolder() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+            )
+        }
+        startActivityForResult(intent, REQ_PICK_FOLDER)
+    }
+
+    @Deprecated("startActivityForResult is the pattern the rest of this app uses")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_PICK_FOLDER || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        try {
+            store.accept(uri)
+            // Ask the provider what was granted instead of guessing from the URI — `rootLabel()`
+            // answers the same question the indicator does, so the toast and the panel never
+            // disagree.
+            val grantedLabel = store.rootLabel()
+            val expected = grantedLabel != null &&
+                grantedLabel.equals(StmpFolder.LAST_SEGMENT, ignoreCase = true)
+            toast(
+                if (expected) "folder granted: $grantedLabel"
+                else "granted '${grantedLabel ?: "(name unavailable)"}' — uploads are expected " +
+                    "from ${StmpFolder.PATH}"
+            )
+        } catch (e: Exception) {
+            toast("could not take the grant: ${e.message}")
+        }
+        render()
+    }
+
 
     private fun credentialCard(name: String, entry: JwtEntry): LinearLayout {
         val card = LinearLayout(this).apply {
@@ -752,6 +887,12 @@ class JwtActivity : Activity() {
     companion object {
         /** Open this screen from elsewhere with a credential preselected, when that becomes useful. */
         const val EXTRA_NAME = "jwt_name"
+
+        /** THIS SCREEN'S own grant preferences. See the [store] comment. */
+        const val GRANT_PREFS = "jwt_grant"
+
+        /** The folder picker. Distinct from any other request code on this screen. */
+        const val REQ_PICK_FOLDER = 4102
 
         fun intent(context: android.content.Context): Intent =
             Intent(context, JwtActivity::class.java)
