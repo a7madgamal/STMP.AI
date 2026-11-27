@@ -13,7 +13,7 @@ change from undoing it. Dates are on each heading; find a release's commit with
 `git log --oneline --grep "<version>"` — see the note below on why an entry cannot carry its own
 hash.
 
-Current build: **v0.55.2 (build 444)**.
+Current build: **v0.55.3 (build 445)**.
 
 ---
 
@@ -6016,11 +6016,17 @@ devDependencies. `node_modules/` is gitignored.
 - The JWT screen now has an **Upload folder** section, mirroring the OAuth screen's: the REAL granted folder read back from the provider (not the expected constant), a warning when it is a different tree than `Downloads/STMP`, the "this grant belongs to this screen only" sentence, and GRANT/CHANGE FOLDER opening `ACTION_OPEN_DOCUMENT_TREE`.
 - `jwt_grant`, not `oauth_grant` and not `files_grant`: a grant belongs to one plugin, and sharing it would make turning the OAuth plugin off break JWT uploads — a failure nobody would connect to that toggle.
 
-## 0.55.2 (build 444) — 2026-11-27 — CURRENT
+## 0.55.2 (build 444) — 2026-11-27
 - **Fixed: an upload could only ever be a `POST`, which made attaching a file to an existing record impossible.** AMO splits the two verbs over the same URL: `POST /versions/` creates a version, and `PATCH /versions/<v>/` attaches that version's source archive. Both upload routes hard-coded `requestMethod = "POST"`, so the attach answered `405 Method POST not allowed` — after the whole archive had already been streamed, which is the worst possible moment to learn the verb was wrong.
 - `method` is now a declared query parameter on `POST /jwt/{name}/upload` and `POST /oauth/{name}/upload`: `POST` by default, allowing `POST`, `PATCH` or `PUT`. `GET`/`HEAD` are refused (no body to send) and so is `DELETE` (an upload route must not ask to destroy the record it was pointed at).
 - The verb is checked **pre-gate** alongside the host and part-name checks, so a wrong method costs neither a tap nor a transfer, and the approval card shows `VERB` — a `PATCH` is an attach, a `POST` creates or replaces, and only one of those makes a new record.
 - Fixed three `[Recycle]` lint errors that predate this change, in `FilesPlugin` and `FilesStore`: an `OutputStream` and two `Cursor`s were closed through the stdlib `use` extension, which the check does not recognise. Each is now an explicit `close()` in a `finally`, so the leak is actually fixed rather than the check silenced.
+
+## 0.55.3 (build 445) — 2026-11-28 — CURRENT
+- **The upload verb whitelist lives in ONE place.** `UPLOAD_METHODS = setOf("POST","PATCH","PUT")` was copied into `OauthPlugin` and `JwtPlugin`. Two copies is fine; the third store that needs `PUT`-only would be fixed in one and silently absent from the other. It is now `core/UploadMethod`, next to the transport, because the rule is about HTTP and not about a credential type.
+- **`UploadMethodTest`, 11 cases**, pinning the three claims that matter: the default is POST; PATCH and PUT reach the request (an attach is not a create — AMO's source upload is `PATCH /versions/<v>/`); and GET/HEAD/DELETE/an invented verb are refused with `bad_request` naming the accepted set. The whitelist's size is pinned too, so adding a fourth verb breaks a test rather than slipping in.
+- **The card now states the real verb.** The upload card's TARGET row said `POST <url>` regardless of `?method=`, so a PATCH would have been labelled POST — the same class of lie as `TARGET GET (no url)`, and the one fact that turns into a `405` after a multi-megabyte transfer. It renders the resolved verb, and a VERB row says "POST — creates or replaces" or "PATCH — attaches to an existing record".
+- `/help` already documented `method` on both upload routes (contractVersion 9); no route was added here, so the contract does not move.
 
 ## Keeping this file honest
 

@@ -13,6 +13,7 @@ import com.mido.phonebridge.core.Resp
 import com.mido.phonebridge.core.Route
 import com.mido.phonebridge.core.SecretVault
 import com.mido.phonebridge.core.StmpFolder
+import com.mido.phonebridge.core.UploadMethod
 import com.mido.phonebridge.core.Verb
 import com.mido.phonebridge.plugins.files.FilesStore
 import com.mido.phonebridge.plugins.secrets.HostAllowlist
@@ -223,8 +224,11 @@ class OauthPlugin(
         }
 
         // WHERE it goes: the same three facts the call card shows, read from the query this time.
-        val method = runCatching { uploadMethod(req) }.getOrNull() ?: "POST"
         val url = req.query["url"].orEmpty()
+        // The verb the request will ACTUALLY use; a PATCH labelled POST is a lie about the one fact
+        // that becomes a 405 after a multi-megabyte transfer.
+        val method = runCatching { uploadMethod(req) }.getOrNull()
+            ?: req.query["method"]?.uppercase() ?: "POST"
         if (url.isBlank()) {
             rows.add(ApprovalRow("TARGET", "$method (no url)", ApprovalRow.Style.MONO))
         } else {
@@ -641,25 +645,10 @@ class OauthPlugin(
             ?: throw PluginError("bad_request", "'$key' is required")
 
     /**
-     * The HTTP method an upload is sent with — POST unless the caller names another.
-     *
-     * A store splits "new record" from "attach a file to an existing one" across two verbs on the
-     * SAME url (AMO: `POST /versions/` creates, `PATCH /versions/<v>/` attaches source). Hard-coding
-     * POST turned the attach into a guaranteed `405` that arrived only after the archive was already
-     * streamed. Whitelisted to three verbs: GET/HEAD carry no body, and DELETE would be an upload
-     * route asking to destroy the record it was pointed at.
+     * The verb an upload is sent with, resolved by [UploadMethod] — the ONE place that decides the
+     * whitelist. See that object for why the verb is a parameter at all and why the set is three.
      */
-    private fun uploadMethod(req: Req): String {
-        val raw = req.query["method"]?.takeIf { it.isNotBlank() } ?: return "POST"
-        val method = raw.trim().uppercase()
-        if (method !in UPLOAD_METHODS) {
-            throw PluginError(
-                "bad_request",
-                "'method' must be one of ${UPLOAD_METHODS.joinToString(", ")} (got '$raw')"
-            )
-        }
-        return method
-    }
+    private fun uploadMethod(req: Req): String = UploadMethod.resolve(req.query["method"])
 
     private fun readBounded(stream: java.io.InputStream, max: Int): String {
         BufferedInputStream(stream).use { input ->
@@ -690,8 +679,6 @@ class OauthPlugin(
         const val UPLOAD_CONNECT_TIMEOUT_MS = 20_000
         const val UPLOAD_READ_TIMEOUT_MS = 300_000
 
-        /** The only verbs an upload may be sent with. GET/HEAD carry no body; DELETE destroys. */
-        val UPLOAD_METHODS = setOf("POST", "PATCH", "PUT")
         const val MAX_RESPONSE_BYTES = 64 * 1024
     }
 }

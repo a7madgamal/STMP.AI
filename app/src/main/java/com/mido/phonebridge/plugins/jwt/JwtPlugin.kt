@@ -12,6 +12,7 @@ import com.mido.phonebridge.core.Req
 import com.mido.phonebridge.core.Resp
 import com.mido.phonebridge.core.Route
 import com.mido.phonebridge.core.SecretVault
+import com.mido.phonebridge.core.UploadMethod
 import com.mido.phonebridge.core.Verb
 import com.mido.phonebridge.plugins.files.FilesStore
 import com.mido.phonebridge.plugins.oauth.MultipartNames
@@ -271,8 +272,12 @@ class JwtPlugin(
             }
         }
 
-        val method = runCatching { uploadMethod(req) }.getOrNull() ?: "POST"
         val url = req.query["url"].orEmpty()
+        // The verb the request will ACTUALLY use. Hard-coding "POST" here is the defect this card
+        // exists to prevent: the human approves what is sent, and a PATCH labelled POST is a lie
+        // about the one fact that turns into a 405 after a multi-megabyte transfer.
+        val method = runCatching { uploadMethod(req) }.getOrNull()
+            ?: req.query["method"]?.uppercase() ?: "POST"
         if (url.isBlank()) {
             rows.add(ApprovalRow("TARGET", "$method (no url)", ApprovalRow.Style.MONO))
         } else {
@@ -409,28 +414,10 @@ class JwtPlugin(
             ?: throw PluginError("bad_request", "'$key' is required")
 
     /**
-     * The HTTP method an upload is sent with — POST unless the caller names another.
-     *
-     * **Why this is a parameter and not a constant.** A store splits "new record" from "attach a
-     * file to a record that already exists" across two verbs on the SAME url: AMO creates a version
-     * with `POST /versions/` and attaches its source with `PATCH /versions/<v>/`. Hard-coding POST
-     * made the second call a guaranteed `405 Method POST not allowed` — arriving only after the
-     * whole archive had been streamed, which is the worst time to learn the verb is wrong.
-     *
-     * The whitelist is deliberately three verbs. GET/HEAD carry no body, and DELETE here would be an
-     * upload route asking to destroy the thing it was pointed at; both are refused rather than sent.
+     * The verb an upload is sent with, resolved by [UploadMethod] — the ONE place that decides the
+     * whitelist. See that object for why the verb is a parameter at all and why the set is three.
      */
-    private fun uploadMethod(req: Req): String {
-        val raw = req.query["method"]?.takeIf { it.isNotBlank() } ?: return "POST"
-        val method = raw.trim().uppercase()
-        if (method !in UPLOAD_METHODS) {
-            throw PluginError(
-                "bad_request",
-                "'method' must be one of ${UPLOAD_METHODS.joinToString(", ")} (got '$raw')"
-            )
-        }
-        return method
-    }
+    private fun uploadMethod(req: Req): String = UploadMethod.resolve(req.query["method"])
 
     private fun requireHttpsHost(raw: String): String {
         if (raw.isBlank()) throw PluginError("bad_request", "missing 'url'")
@@ -637,7 +624,6 @@ class JwtPlugin(
          * GET/HEAD carry no body, and DELETE would be an upload route pointed at destroying what it
          * was given, so both are refused rather than quietly sent.
          */
-        val UPLOAD_METHODS = setOf("POST", "PATCH", "PUT")
     }
 
     override fun status(): PluginStatus {
