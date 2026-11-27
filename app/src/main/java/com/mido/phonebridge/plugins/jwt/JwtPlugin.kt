@@ -6,16 +6,23 @@ import com.mido.phonebridge.core.ApprovalRow
 import com.mido.phonebridge.core.OutboundVerb
 import com.mido.phonebridge.core.Plugin
 import com.mido.phonebridge.core.PluginError
+import com.mido.phonebridge.core.ParamSpec
 import com.mido.phonebridge.core.PluginStatus
 import com.mido.phonebridge.core.Req
 import com.mido.phonebridge.core.Resp
 import com.mido.phonebridge.core.Route
 import com.mido.phonebridge.core.SecretVault
 import com.mido.phonebridge.core.Verb
+import com.mido.phonebridge.plugins.files.FilesStore
+import com.mido.phonebridge.plugins.oauth.MultipartNames
 import com.mido.phonebridge.plugins.secrets.HostAllowlist
 import com.mido.phonebridge.plugins.secrets.SecretBroker
 import com.mido.phonebridge.policy.Mode
 import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.charset.StandardCharsets
 
 /**
  * Calls an API that authenticates with a signed JWT, without the secret or the token ever leaving
@@ -46,6 +53,15 @@ class JwtPlugin(
     override val id: String = "jwt:$name"
     override val displayName: String = "JWT: $name"
 
+    /**
+     * This plugin's own SAF grant, over the folder uploads come from.
+     *
+     * **Not the OAuth plugin's grant.** Mido, 2026-11-19: *"each plugin should handle its own
+     * secrets"* — and its own file grant, for the same reason: sharing `oauth_grant` would mean
+     * turning the OAuth plugin off breaks a JWT upload. The folder NAME is shared.
+     */
+    private val store = FilesStore(ctx, grantPrefs = GRANT_PREFS)
+
     override fun routes(): List<Route> = listOf(
         Route(
             "POST",
@@ -67,7 +83,49 @@ class JwtPlugin(
             // vault becomes a fingerprint prompt rather than an instant `secret_locked` refusal after
             // the human already approved.
             needsVault = true,
-        ) { req -> call(req) }
+        ) { req -> call(req) },
+
+        Route(
+            "POST",
+            "/jwt/$name/upload",
+            "Upload a file as the '$name' JWT credential",
+            // Always a WRITE: an upload adds bytes to someone else's service, and the route decides
+            // the method — there is no verb to derive from a caller.
+            Verb.WRITE,
+            params = listOf(
+                ParamSpec(
+                    "path",
+                    "File name inside this plugin's granted folder. No separators.",
+                    required = true,
+                ),
+                ParamSpec("url", "The https upload endpoint. Its host must be on the allowlist.", required = true),
+                ParamSpec(
+                    "field",
+                    "Multipart part name for the file, restricted to [A-Za-z0-9_.-]. OMIT it to send " +
+                        "the file as the whole body (Chrome Web Store); SET it for multipart (AMO).",
+                ),
+                ParamSpec(
+                    "fields",
+                    "Extra multipart text parts as a JSON object, e.g. {\"channel\":\"unlisted\"}. " +
+                        "Only valid together with 'field'. Part names are restricted to " +
+                        "[A-Za-z0-9_.-]; each one is listed on the approval card.",
+                ),
+            ),
+            // Two independent flags, two unrelated reasons, exactly as `files` has them:
+            //   streamsRequest     -> MEMORY. Without it dispatch buffers the whole body into a
+            //                         String, which a caller can make fatal before the gate.
+            //   auditRequestBody   -> LEAKAGE. The audit stores bodies verbatim (32 KiB), so an
+            //                         upload would write the first bytes of a real file into a log.
+            streamsRequest = true,
+            auditRequestBody = false,
+            auditResponseBody = false,
+            aiSummary = false,
+            validate = { req -> validateUpload(req) },
+            // The token is signed from a vault-held secret. Declaring this makes dispatch unlock
+            // BEFORE it builds rows, so a locked vault is a fingerprint prompt rather than a
+            // `secret_locked` refusal after the human already approved.
+            needsVault = true,
+        ) { req -> upload(req) }
     )
 
     /**
@@ -78,7 +136,7 @@ class JwtPlugin(
      * and the `rowsFor` default of "GET means no rows" would produce an approval the human cannot
      * judge.
      */
-    override fun describeRows(req: Req): List<ApprovalRow> {
+    private fun callRows(req: Req): List<ApprovalRow> {
         val url = req.body.optString("url", "(no url)")
         val method = req.body.optString("method", "GET").uppercase()
         val rows = mutableListOf<ApprovalRow>()
@@ -145,6 +203,391 @@ class JwtPlugin(
             rows.add(ApprovalRow("BODY", body, ApprovalRow.Style.LONG))
         }
         return rows
+    }
+
+    // --- upload ---------------------------------------------------------------
+
+    /**
+     * The card for an UPLOAD, which is NOT the call card.
+     *
+     * The call card reads its target from the BODY; an upload's body is the file, so its target and
+     * its part names are QUERY parameters. Sharing one builder is what produced `TARGET GET
+     * (no url)` on the OAuth route (fixed there in `0407095`) — the same shape existed here, waiting
+     * for the first upload route. So this branches on the route TEMPLATE, before any row is built.
+     */
+    override fun describeRows(req: Req): List<ApprovalRow> {
+        if (req.path == "/jwt/{name}/upload") return uploadRows(req)
+        return callRows(req)
+    }
+
+    private fun uploadRows(req: Req): List<ApprovalRow> {
+        val rows = mutableListOf<ApprovalRow>()
+        rows.add(ApprovalRow("CREDENTIAL", name, ApprovalRow.Style.NORMAL))
+
+        // What the signature will look like to the far end. The issuer decides WHOSE application
+        // this is, and the scheme is the difference between "401" and "why was my token sent as an
+        // unauthenticated string".
+        try {
+            val entry = JwtStore.get(ctx, name)
+            rows.add(ApprovalRow("ISSUER", entry.issuer, ApprovalRow.Style.MONO))
+            rows.add(
+                ApprovalRow(
+                    "SIGNED",
+                    "${entry.alg} · valid ${entry.ttlSeconds}s · sent as ${entry.scheme}",
+                    ApprovalRow.Style.NORMAL,
+                )
+            )
+        } catch (e: Exception) {
+            rows.add(ApprovalRow("CONFIG", "unreadable: ${e.message}", ApprovalRow.Style.WARN))
+        }
+
+        // The same file the handler will look up, through the same check — so the name on the card
+        // is a name that resolves, or the row says why it does not.
+        val path = req.query["path"]
+        if (path.isNullOrBlank()) {
+            rows.add(ApprovalRow("UPLOAD", "(no file named)", ApprovalRow.Style.WARN))
+        } else {
+            val checked = runCatching { store.requireName(path) }
+            checked.getOrNull()?.let { file ->
+                // "Unknown" is not "zero". A provider that does not report a size gets "size
+                // unknown", never `0 B`, which reads as a small, safe transfer.
+                val entry = runCatching { store.find(file) }.getOrNull()
+                val size = when {
+                    entry == null -> "not in the granted folder"
+                    entry.size <= 0L -> "size unknown"
+                    else -> humanSize(entry.size)
+                }
+                rows.add(ApprovalRow("UPLOAD", file, ApprovalRow.Style.WARN))
+                rows.add(ApprovalRow("SIZE", size, ApprovalRow.Style.NORMAL))
+            }
+            checked.exceptionOrNull()?.let { e ->
+                val why = (e as? PluginError)?.message ?: e.message.orEmpty()
+                rows.add(ApprovalRow("UPLOAD", path, ApprovalRow.Style.WARN, detail = why))
+            }
+        }
+
+        val url = req.query["url"].orEmpty()
+        if (url.isBlank()) {
+            rows.add(ApprovalRow("TARGET", "POST (no url)", ApprovalRow.Style.MONO))
+        } else {
+            rows.add(ApprovalRow("TARGET", "POST $url", ApprovalRow.Style.MONO))
+            val host = runCatching { URL(url).host }.getOrNull()
+            rows.add(
+                if (host.isNullOrBlank()) {
+                    ApprovalRow("HOST", "unreadable url", ApprovalRow.Style.WARN)
+                } else {
+                    ApprovalRow(
+                        "HOST",
+                        host,
+                        ApprovalRow.Style.WARN,
+                        detail = if (runCatching { hostAllowed(host) }.getOrDefault(false)) {
+                            ""
+                        } else {
+                            "not on this credential's allowlist — the route refuses this"
+                        },
+                    )
+                }
+            )
+        }
+
+        val field = req.query["field"]?.takeIf { it.isNotBlank() }
+        if (field.isNullOrBlank()) {
+            rows.add(
+                ApprovalRow("AS BODY", "the file is the whole body (raw upload)", ApprovalRow.Style.NORMAL)
+            )
+        } else {
+            rows.add(ApprovalRow("AS PART", field, ApprovalRow.Style.MONO))
+        }
+        val extras = req.query["fields"]?.takeIf { it.isNotBlank() }
+        if (extras != null && field.isNullOrBlank()) {
+            rows.add(
+                ApprovalRow(
+                    "PARTS",
+                    "'fields' needs 'field' — the route refuses this",
+                    ApprovalRow.Style.WARN,
+                )
+            )
+        }
+        if (extras != null && !field.isNullOrBlank()) {
+            val names = runCatching { parseFields(extras).map { it.first } }
+            names.getOrNull()?.let { list ->
+                rows.add(
+                    ApprovalRow(
+                        "PARTS",
+                        if (list.isEmpty()) "(none)" else list.joinToString(", "),
+                        ApprovalRow.Style.NORMAL,
+                    )
+                )
+            }
+            names.exceptionOrNull()?.let { e ->
+                rows.add(ApprovalRow("PARTS", "invalid: ${e.message}", ApprovalRow.Style.WARN))
+            }
+        }
+        rows.add(
+            ApprovalRow("TOKEN", "sent as the Authorization: <scheme> header", ApprovalRow.Style.NORMAL)
+        )
+        return rows
+    }
+
+    /** Whether the credential's own allowlist covers [host]. Card-only; the route refuses for real. */
+    private fun hostAllowed(host: String): Boolean =
+        HostAllowlist.allows(SecretVault.meta(ctx, JwtStore.vaultName(name)).hosts, host)
+
+    private fun humanSize(bytes: Long): String {
+        if (bytes < 0) return "size unknown"
+        if (bytes < 1024) return "$bytes B"
+        val units = listOf("KiB", "MiB", "GiB", "TiB")
+        var value = bytes.toDouble() / 1024.0
+        var unit = 0
+        while (value >= 1024.0 && unit < units.size - 1) {
+            value /= 1024.0
+            unit++
+        }
+        val rounded = Math.round(value * 10.0) / 10.0
+        val text = if (rounded == Math.floor(rounded)) rounded.toLong().toString() else rounded.toString()
+        return "$text ${units[unit]}"
+    }
+
+    /**
+     * Refuse an upload that cannot succeed, BEFORE the card.
+     *
+     * Same checks the handler runs — name, https, allowlist — plus the part-name rule, because a
+     * name carrying a CRLF would inject multipart headers, and a request that can only end in
+     * `bad_request` must not cost a human a tap.
+     */
+    private fun validateUpload(req: Req) {
+        store.requireName(requireParam(req, "path"))
+        val host = requireHttpsHost(requireParam(req, "url"))
+        val hosts = try {
+            SecretVault.meta(ctx, JwtStore.vaultName(name)).hosts
+        } catch (e: Exception) {
+            throw PluginError("jwt_bad_config", "cannot read '$name' hosts: ${e.message}")
+        }
+        if (!HostAllowlist.allows(hosts, host)) {
+            throw PluginError(
+                "host_not_allowed",
+                "host '$host' is not allowed for '$name'; add it on the JWT screen"
+            )
+        }
+        MultipartNames.requireToken(req.query["field"]?.takeIf { it.isNotBlank() }, "field")
+        req.query["fields"]?.takeIf { it.isNotBlank() }?.let { parseFields(it) }
+
+        // A grant is not caller input, but a request that can only end in `no_folder_granted` costs
+        // the same tap as any other guaranteed failure.
+        try {
+            store.root()
+        } catch (e: FilesStore.NotGranted) {
+            throw PluginError(
+                "no_folder_granted",
+                "no folder has been granted for uploads. Open the JWT screen and grant " +
+                    "${com.mido.phonebridge.core.StmpFolder.PATH}, then retry. Nothing was sent."
+            )
+        }
+        JwtStore.get(ctx, name)
+    }
+
+    private fun requireParam(req: Req, key: String): String =
+        req.query[key]?.takeIf { it.isNotBlank() }
+            ?: throw PluginError("bad_request", "'$key' is required")
+
+    private fun requireHttpsHost(raw: String): String {
+        if (raw.isBlank()) throw PluginError("bad_request", "missing 'url'")
+        val parsed = try {
+            URL(raw)
+        } catch (e: Exception) {
+            throw PluginError("bad_request", "url is not parseable: ${e.message}")
+        }
+        if (parsed.protocol != "https") {
+            throw PluginError(
+                "bad_request",
+                "only https is allowed, got '${parsed.protocol}' — a token over http is a token in the clear"
+            )
+        }
+        return parsed.host.lowercase()
+    }
+
+    /** `fields` is a small JSON object of text parts; every part NAME goes through the same rule. */
+    private fun parseFields(raw: String): List<Pair<String, String>> {
+        val o = try {
+            JSONObject(raw)
+        } catch (e: Exception) {
+            throw PluginError("bad_request", "'fields' must be a JSON object of text parts")
+        }
+        return o.keys().asSequence()
+            .map { MultipartNames.requireToken(it, "fields")!! to o.getString(it) }
+            .toList()
+    }
+
+    /**
+     * Runs only after an approval.
+     *
+     * **The token is a HEADER here, never a placeholder.** `bodyWithToken` and the broker's `***`
+     * exist for a JSON body; an upload's body is the file, so the signature goes in
+     * `Authorization: <scheme> <token>` from the entry's own scheme. There is deliberately no
+     * caller-supplied `Authorization`: that would decouple the token from the allowlist this route
+     * just checked, and the allowlist is the only thing that makes naming a host meaningful.
+     */
+    private fun upload(req: Req): Resp {
+        val entry = JwtStore.get(ctx, name)
+        val secret = SecretVault.get(ctx, JwtStore.vaultName(name))
+        if (secret.isBlank()) {
+            throw PluginError("jwt_bad_secret", "the stored secret for '$name' is empty")
+        }
+        val token = JwtTokenCache.tokenFor(ctx, name, entry, secret, System.currentTimeMillis())
+
+        val file = store.requireName(requireParam(req, "path"))
+        val found = store.find(file)
+            ?: throw PluginError(
+                "file_not_found",
+                "'$file' is not in the granted folder (${com.mido.phonebridge.core.StmpFolder.PATH}). " +
+                    "Grant the folder on the JWT screen, or check the name."
+            )
+
+        val target = requireParam(req, "url")
+        val host = requireHttpsHost(target)
+        val hosts = SecretVault.meta(ctx, JwtStore.vaultName(name)).hosts
+        if (!HostAllowlist.allows(hosts, host)) {
+            throw PluginError(
+                "host_not_allowed",
+                "host '$host' is not allowed for '$name'; add it on the JWT screen"
+            )
+        }
+
+        // Sanitised HERE as well as in validateUpload: a part name goes straight into a multipart
+        // header line, so the value is checked before the connection exists, not at the write.
+        val field = MultipartNames.requireToken(req.query["field"]?.takeIf { it.isNotBlank() }, "field")
+        val extras = req.query["fields"]?.takeIf { it.isNotBlank() }
+        if (field == null && extras != null) {
+            throw PluginError(
+                "bad_request",
+                "'fields' only makes sense with 'field': raw mode sends the file as the whole body, " +
+                    "so there is nowhere for text parts to go"
+            )
+        }
+        val textParts = if (extras != null) parseFields(extras) else emptyList()
+        val boundary = if (field != null) {
+            "----stmp" + java.util.UUID.randomUUID().toString().replace("-", "")
+        } else {
+            null
+        }
+
+        val conn = (URL(target).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = UPLOAD_CONNECT_TIMEOUT_MS
+            readTimeout = UPLOAD_READ_TIMEOUT_MS
+            // Never follow a redirect with a signed token attached — the same rule the broker holds
+            // for every call, and an upload carries the same credential.
+            instanceFollowRedirects = false
+            doOutput = true
+            setRequestProperty("Authorization", "${entry.scheme} ${token.token}")
+            setRequestProperty("Accept", "application/json")
+            if (boundary != null) {
+                setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            } else {
+                setRequestProperty("Content-Type", "application/octet-stream")
+            }
+        }
+
+        var sent = 0L
+        try {
+            conn.outputStream.use { sink ->
+                if (boundary != null) {
+                    // Text parts FIRST: a provider that reads the file part and then stops parsing
+                    // would otherwise never see `channel`/`listed`.
+                    for ((k, v) in textParts) {
+                        sink.write(
+                            "--$boundary\r\nContent-Disposition: form-data; name=\"$k\"\r\n\r\n$v\r\n"
+                                .toByteArray(StandardCharsets.UTF_8)
+                        )
+                    }
+                    sink.write(
+                        (
+                            "--$boundary\r\nContent-Disposition: form-data; name=\"$field\"; " +
+                                "filename=\"$file\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+                            ).toByteArray(StandardCharsets.UTF_8)
+                    )
+                }
+
+                ctx.contentResolver.openInputStream(found.uri)?.use { input ->
+                    val buf = ByteArray(64 * 1024)
+                    val source = BufferedInputStream(input)
+                    while (true) {
+                        val n = source.read(buf)
+                        if (n < 0) break
+                        sink.write(buf, 0, n)
+                        sent += n
+                    }
+                } ?: throw PluginError("file_not_found", "the provider refused to open '$file'")
+
+                if (boundary != null) {
+                    sink.write("\r\n--$boundary--\r\n".toByteArray(StandardCharsets.UTF_8))
+                }
+                sink.flush()
+            }
+
+            val status = conn.responseCode
+            if (status in 300..399) {
+                throw PluginError(
+                    "jwt_upload_refused",
+                    "the target answered HTTP $status (a redirect), which is refused: following it " +
+                        "would send the token to ${conn.getHeaderField("Location") ?: "another host"}"
+                )
+            }
+
+            val body = (if (status in 200..299) conn.inputStream else conn.errorStream)
+                ?.let { readBounded(it, MAX_RESPONSE_BYTES) } ?: ""
+            val ok = status in 200..299
+            if (!ok) Debug.log("jwt '$name': upload of '$file' ($sent bytes) failed HTTP $status")
+
+            val out = JSONObject()
+                .put("uploaded", file)
+                .put("bytes", sent)
+                .put("host", host)
+                .put("status", status)
+                .put("body", body)
+            return Resp(if (ok) 200 else status, out)
+        } catch (e: PluginError) {
+            throw e
+        } catch (e: java.net.SocketTimeoutException) {
+            throw PluginError(
+                "jwt_upload_timeout",
+                "the upload did not finish within ${UPLOAD_READ_TIMEOUT_MS / 1000}s after sending " +
+                    "$sent bytes. The file may be partly transferred — check the provider before retrying."
+            )
+        } catch (e: Exception) {
+            throw PluginError(
+                "jwt_upload_failed",
+                "upload failed after $sent bytes: ${e.javaClass.simpleName}: ${e.message}"
+            )
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun readBounded(stream: java.io.InputStream, max: Int): String {
+        BufferedInputStream(stream).use { input ->
+            val buf = ByteArray(8 * 1024)
+            val out = java.io.ByteArrayOutputStream()
+            var total = 0
+            while (total < max) {
+                val n = input.read(buf, 0, minOf(buf.size, max - total))
+                if (n < 0) break
+                out.write(buf, 0, n)
+                total += n
+            }
+            return out.toString(StandardCharsets.UTF_8.name())
+        }
+    }
+
+    private companion object {
+        /** This plugin's own grant preferences. See the field comment. */
+        const val GRANT_PREFS = "jwt_grant"
+
+        const val UPLOAD_CONNECT_TIMEOUT_MS = 20_000
+        const val UPLOAD_READ_TIMEOUT_MS = 300_000
+
+        /** AMO's validation report fits; a longer one truncates, so read errors from the body. */
+        const val MAX_RESPONSE_BYTES = 64 * 1024
     }
 
     override fun status(): PluginStatus {

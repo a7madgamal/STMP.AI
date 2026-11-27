@@ -13,7 +13,7 @@ change from undoing it. Dates are on each heading; find a release's commit with
 `git log --oneline --grep "<version>"` — see the note below on why an entry cannot carry its own
 hash.
 
-Current build: **v0.54.0 (build 441)**.
+Current build: **v0.55.0 (build 442)**.
 
 ---
 
@@ -5994,12 +5994,22 @@ devDependencies. `node_modules/` is gitignored.
 - **The select is a real dropdown now, and it no longer grows the list.** Expanding options in flow made the page taller on every open: rows below jumped and a select near the bottom pushed content off-screen. It is a `PopupWindow` anchored to the well, so it OVERLAYS and the list never reflows. The window is the platform's; the rows and the card inside it are the app's own drawable, so it is still paper and ink.
 - **Removing a rule is an × on the row, not an option in the select.** "default — ask me" made deletion read as another mode. A rule either exists or it does not, so it gets its own control. The select now carries the two modes a stored rule can actually hold: notify and secure.
 
-## 0.54.0 (build 441) — 2026-11-28 — CURRENT
+## 0.54.0 (build 441) — 2026-11-28
 - **The upload approval card names the file, the size, and the host it goes to.** `/oauth/{name}/upload` inherited the CALL card, and that card reads the target from the request BODY — but on an upload the target and the part names are QUERY parameters and the body is the file. So the modal rendered `TARGET GET (no url)`: a verb the route never sends, and no destination. `URL("(no url)")` throws, so the HOST row disappeared silently as well, and nothing named the file or its size. Mido approved exactly that card on a 4.7 MB upload carrying a live bearer (2026-11-25) and could not tell which host received the bytes.
 - `describeRows` branches on the route template now and renders `UPLOAD`, `SIZE`, `TARGET POST <url>`, `HOST` (annotated when it is off the credential's allowlist), `AS PART`/`AS BODY`, `PARTS` and `TOKEN`. The size comes from the provider's own reported length, and reads "size unknown" or "not in the granted folder" rather than `0 B` — a wrong magnitude reads as a small, safe transfer, which is the defect `files` already fixed on device.
 - **Fixed: the upload body was BUFFERED, contradicting the comment that said it was not.** `streamsRequest` was never set on the route, so dispatch built the whole body into a String — a caller-supplied OOM before the gate. It is about memory, not leakage, which is why `files` carries both flags.
 - **Fixed: `field` and every key of `fields` were written verbatim into `Content-Disposition: form-data; name="…"`.** A `\r\n` ends the header block and starts a part of the caller's choosing; a bare `"` closes the quoted string. Both are now restricted to `[A-Za-z0-9_.-]`, checked PRE-GATE so a refused name costs no tap. A whitelist rather than escaping, because RFC 2046 allows nothing else in a field name. `MultipartNames` is a pure object so the boundary is unit-tested without a Context.
 - **A route may have its own card.** `Row` ownership stays with the plugin, but two routes of one plugin need not share a describer: `rowsFor(req, reads, writes)` was already per-route and both OAuth routes had bypassed it with a single override. No `Route.rows` field was added — dispatch, `pluginRows` and every plugin would have had to change for the same result in one branch.
+
+## 0.55.0 (build 442) — 2026-11-28 — CURRENT
+- **New route: `POST /jwt/{name}/upload`.** An upload as a signed-JWT credential, with the credential's OWN host allowlist from the vault, `requireName` blocking traversal, and its own SAF grant (`jwt_grant`) rather than the OAuth plugin's — the same "each plugin owns its grant" rule the OAuth plugin established.
+- **Why a route and not a caller-supplied header.** Letting the caller pass `Authorization` on the existing upload would decouple the token from the allowlist the route checks, and the allowlist is the only thing that makes naming a host meaningful. Here the token and its hosts come from one vault entry.
+- The token is a HEADER: `bodyWithToken` and the broker's `***` placeholder exist for a JSON body, and an upload's body is the file. Header is `Authorization: <scheme> <token>` from the entry, never overwritten by the caller.
+- Card is per-route, not the call card: `CREDENTIAL`, `ISSUER`, `SIGNED`, `UPLOAD`, `SIZE`, `TARGET POST <url>`, `HOST` (annotated off-allowlist), `AS PART`/`AS BODY`, `PARTS`, `TOKEN`. `describeRows` branches on the route TEMPLATE, the rule `0407095` established.
+- Both flag families are set for both reasons: `streamsRequest` (memory — an unbuffered body) and `auditRequestBody`/`auditResponseBody` (leakage — file bytes never enter the log).
+- Part names go through the same `MultipartNames` whitelist as the OAuth upload, checked pre-gate so a refused name costs no tap.
+- `contractVersion` 8 → 9: a route was added and a caller's cached route set is now incomplete. `HelpContractTest` caught it, which is the point of the pin.
+- Three new error codes, registered so `/help` can document them: `jwt_upload_refused`, `jwt_upload_timeout`, `jwt_upload_failed`. `no_folder_granted`'s message no longer names only the OAuth screen, since it now covers two plugins.
 
 ## Keeping this file honest
 

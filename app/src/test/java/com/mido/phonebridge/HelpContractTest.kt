@@ -144,7 +144,7 @@ class HelpContractTest {
          * Not generated: writing the pin by hand is what makes a bump a deliberate act rather
          * than something a script does while you are not looking.
          */
-        const val CONTRACT_VERSION = 8
+        const val CONTRACT_VERSION = 9
 
         val PINNED_ROUTES: Set<String> = setOf(
             "DELETE /audit",
@@ -185,6 +185,7 @@ class HelpContractTest {
             "POST /gmail/messages/{id}/modify",
             "POST /gmail/messages/{id}/trash",
             "POST /jwt/{name}/call",
+            "POST /jwt/{name}/upload",
             "POST /oauth/{name}/call",
             "POST /oauth/{name}/upload",
             "POST /notifications/{id}/action",
