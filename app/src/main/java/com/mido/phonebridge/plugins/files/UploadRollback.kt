@@ -41,9 +41,36 @@ internal object UploadRollback {
      * kept" is only true when the removal happened.
      */
     @VisibleForTesting
-    fun failureMessage(written: Long, declared: Long, removed: Boolean): String {
+    fun failureMessage(written: Long, declared: Long, removed: Boolean, cause: Throwable? = null): String {
         val head = "upload failed after $written of $declared bytes"
-        return if (removed) "$head — nothing was kept"
-        else "$head — a partial file may remain; delete it in Files"
+        val tail = if (removed) "nothing was kept"
+        else "a partial file may remain; delete it in Files"
+        // **The CAUSE goes in the message.** Without it a 500 says "upload failed after 3 248 060 of
+        // 10 423 699 bytes" and nothing else, which is undebuggable from outside the phone: the
+        // exception class is the one fact that separates a SAF write failure from a closed socket
+        // from an OOM, and it was being thrown away exactly when it was needed (2026-11-28).
+        val why = causeOf(cause)
+        return if (why == null) "$head — $tail" else "$head — $tail · $why"
+    }
+
+    /**
+     * `ClassName: message` for a failure, or null when there is nothing to say.
+     *
+     * Truncated because the sentence goes into a response the caller reads and into logcat: a
+     * provider can put a whole document URI in `getMessage()`, and nothing here needs it.
+     */
+    fun causeOf(cause: Throwable?): String? {
+        if (cause == null) return null
+        val text = buildString {
+            append(cause.javaClass.name.substringAfterLast('.'))
+            cause.message?.let { append(": ").append(it.take(200)) }
+            // A wrapped cause names the real fault; the outer one is usually a generic wrapper.
+            val inner = cause.cause
+            if (inner != null && inner !== cause) {
+                append(" ← ").append(inner.javaClass.name.substringAfterLast('.'))
+                inner.message?.let { append(": ").append(it.take(200)) }
+            }
+        }
+        return text
     }
 }

@@ -2,6 +2,7 @@ package com.mido.phonebridge.plugins.files
 
 import android.content.Context
 import android.provider.DocumentsContract
+import com.mido.phonebridge.Debug
 import com.mido.phonebridge.core.ApprovalRow
 import com.mido.phonebridge.core.ParamSpec
 import com.mido.phonebridge.core.Plugin
@@ -185,7 +186,14 @@ class FilesPlugin(private val ctx: Context) : Plugin {
             uri
         }
 
+        // **Instrumented, because this path was a black box.** On 2026-11-28 an upload died twice
+        // part-way (4.6 MB and 3.2 MB of a 10.4 MB APK) and neither the response nor logcat named a
+        // cause: the handler threw a coded error, the rollback swallowed the message into a sentence
+        // with no exception in it, and nothing was logged. A failure nobody can diagnose from the
+        // phone is a failure nobody can fix. Every exit now says which phase it died in.
         var written = 0L
+        val startedAt = System.currentTimeMillis()
+        Debug.log("files: upload start '$name' $declared bytes (grant=${store.rootLabel() ?: "?"})")
         try {
             // try/finally with an explicit close, not `use`: [Recycle] is an ERROR in this project
             // (see app/build.gradle.kts) and its check recognises a direct close() on the variable,
@@ -209,20 +217,24 @@ class FilesPlugin(private val ctx: Context) : Plugin {
             }
         } catch (e: Exception) {
             val removed = UploadRollback.remove(ctx, created)
-            throw PluginError(
-                "upload_failed",
-                UploadRollback.failureMessage(written, declared, removed),
-            )
+            val msg = UploadRollback.failureMessage(written, declared, removed, e)
+            Debug.log("files: upload FAILED '$name' after ${System.currentTimeMillis() - startedAt}ms — $msg")
+            throw PluginError("upload_failed", msg)
         }
 
         // A short body is an error, never a smaller file that answers 200.
         if (written != declared) {
             val removed = UploadRollback.remove(ctx, created)
-            throw PluginError(
-                "incomplete_body",
-                UploadRollback.failureMessage(written, declared, removed),
+            val msg = UploadRollback.failureMessage(written, declared, removed)
+            Debug.log(
+                "files: upload SHORT '$name' after ${System.currentTimeMillis() - startedAt}ms — " +
+                    "read $written of $declared; the body stream ended early — $msg"
             )
+            throw PluginError("incomplete_body", msg)
         }
+        Debug.log(
+            "files: upload ok '$name' $written bytes in ${System.currentTimeMillis() - startedAt}ms"
+        )
 
         return Resp.ok(JSONObject().put("name", name).put("size", written).put("folder", FOLDER))
     }

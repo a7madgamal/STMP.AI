@@ -13,7 +13,7 @@ change from undoing it. Dates are on each heading; find a release's commit with
 `git log --oneline --grep "<version>"` — see the note below on why an entry cannot carry its own
 hash.
 
-Current build: **v0.55.3 (build 445)**.
+Current build: **v0.55.4 (build 446)**.
 
 ---
 
@@ -6022,11 +6022,17 @@ devDependencies. `node_modules/` is gitignored.
 - The verb is checked **pre-gate** alongside the host and part-name checks, so a wrong method costs neither a tap nor a transfer, and the approval card shows `VERB` — a `PATCH` is an attach, a `POST` creates or replaces, and only one of those makes a new record.
 - Fixed three `[Recycle]` lint errors that predate this change, in `FilesPlugin` and `FilesStore`: an `OutputStream` and two `Cursor`s were closed through the stdlib `use` extension, which the check does not recognise. Each is now an explicit `close()` in a `finally`, so the leak is actually fixed rather than the check silenced.
 
-## 0.55.3 (build 445) — 2026-11-28 — CURRENT
+## 0.55.3 (build 445) — 2026-11-28
 - **The upload verb whitelist lives in ONE place.** `UPLOAD_METHODS = setOf("POST","PATCH","PUT")` was copied into `OauthPlugin` and `JwtPlugin`. Two copies is fine; the third store that needs `PUT`-only would be fixed in one and silently absent from the other. It is now `core/UploadMethod`, next to the transport, because the rule is about HTTP and not about a credential type.
 - **`UploadMethodTest`, 11 cases**, pinning the three claims that matter: the default is POST; PATCH and PUT reach the request (an attach is not a create — AMO's source upload is `PATCH /versions/<v>/`); and GET/HEAD/DELETE/an invented verb are refused with `bad_request` naming the accepted set. The whitelist's size is pinned too, so adding a fourth verb breaks a test rather than slipping in.
 - **The card now states the real verb.** The upload card's TARGET row said `POST <url>` regardless of `?method=`, so a PATCH would have been labelled POST — the same class of lie as `TARGET GET (no url)`, and the one fact that turns into a `405` after a multi-megabyte transfer. It renders the resolved verb, and a VERB row says "POST — creates or replaces" or "PATCH — attaches to an existing record".
 - `/help` already documented `method` on both upload routes (contractVersion 9); no route was added here, so the contract does not move.
+
+## 0.55.4 (build 446) — 2026-11-28 — CURRENT
+- **A failed upload now says WHY, in the response and in logcat.** Two uploads of a 10.4 MB APK died part-way (4.6 MB, then 3.2 MB) and every available clue was discarded: `UploadRollback.failureMessage` threw the exception away and kept only a byte count, and the handler logged nothing. The response read "upload failed after 3248060 of 10423699 bytes — nothing was kept", which cannot distinguish a SAF write failure from a closed socket from an OOM — and by the time it was read, the phone's logcat had rotated past it (its buffer holds ~20 seconds).
+- The message now carries `ClassName: message`, plus the wrapped cause when there is one, truncated at 200 chars per part — a provider can put a whole document URI in `getMessage()` and nothing here needs it.
+- The handler logs its own lifecycle: `upload start` with the declared size and the REAL granted folder label, `upload ok` with elapsed time, `upload SHORT` saying the body stream ended early, and `upload FAILED` with the cause. A short read raises `incomplete_body` and a thrown write raises `upload_failed` — the two are now distinguishable from the log alone, which they were not.
+- New `UploadRollbackTest` (6 cases) pins the sentence in both boxes, the cause, the wrapped cause, and the truncation.
 
 ## Keeping this file honest
 
