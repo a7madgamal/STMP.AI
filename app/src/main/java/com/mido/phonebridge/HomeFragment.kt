@@ -631,6 +631,10 @@ class HomeFragment : BridgeFragment(), BridgeControl {
             // The REAL check, not the flag. `serverUp` only records that start() once
             // succeeded; this records that a socket connected. See ServerStatus.UNRESPONSIVE.
             alive = BridgeService.isVerifiedAlive(),
+            // Distinguishes "not checked yet" from "checked and refused" — the difference between
+            // a calm "Checking…" and the red "Not answering" that sent Mido hunting a bug in a
+            // bridge that was working.
+            verifying = BridgeService.liveness() == Liveness.State.VERIFYING,
             listenerOk = listenerOk,
             notifOk = notifOk,
             lastError = BridgeService.lastError,
@@ -663,6 +667,7 @@ class HomeFragment : BridgeFragment(), BridgeControl {
         // branch and then overwrote it two lines later, so the hero card was always
         // the neutral grey regardless of state.
         val heroSurface = when (state) {
+            ServerStatus.State.VERIFYING -> Theme.SURFACE
             ServerStatus.State.RUNNING_HEALTHY -> Theme.SUCCESS_SURFACE
             ServerStatus.State.RUNNING_ATTENTION -> Theme.WARNING_SURFACE
             ServerStatus.State.UNRESPONSIVE -> Theme.DANGER_SURFACE
@@ -676,6 +681,7 @@ class HomeFragment : BridgeFragment(), BridgeControl {
         }
         heroTitle.setTextColor(
             when (state) {
+                ServerStatus.State.VERIFYING -> Theme.ON_SURFACE_VARIANT
                 ServerStatus.State.RUNNING_HEALTHY -> Theme.SUCCESS
                 ServerStatus.State.RUNNING_ATTENTION -> Theme.WARNING
                 ServerStatus.State.UNRESPONSIVE -> Theme.DANGER

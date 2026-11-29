@@ -25,6 +25,18 @@ object ServerStatus {
      * The hero card's state. Ordered by precedence as written: the first matching case wins.
      */
     enum class State {
+        /**
+         * Bound, but the self-check has not succeeded yet.
+         *
+         * **This state is not a failure and must not be painted as one.** 0.56.0 required a real
+         * connect before claiming health, which is right, but between the bind and that connect
+         * the only honest answer is "checking" — and rendering it red sent Mido looking for a
+         * broken bridge that was working (2026-11-29). It is checked BEFORE the healthy pair for
+         * the same reason [UNRESPONSIVE] is: nothing below may claim health on an unverified
+         * bind.
+         */
+        VERIFYING,
+
         /** Server up, listener bound, notification permission granted. */
         RUNNING_HEALTHY,
 
@@ -75,8 +87,11 @@ object ServerStatus {
         listenerOk: Boolean,
         notifOk: Boolean,
         lastError: String,
+        verifying: Boolean = false,
     ): State = when {
-        // UNRESPONSIVE first: everything below assumes serverUp implies reachable.
+        // VERIFYING and UNRESPONSIVE first: everything below assumes serverUp implies reachable,
+        // and neither of these may fall through to a healthy label.
+        serverUp && verifying -> State.VERIFYING
         serverUp && !alive -> State.UNRESPONSIVE
         serverUp && listenerOk && notifOk -> State.RUNNING_HEALTHY
         serverUp -> State.RUNNING_ATTENTION
@@ -87,6 +102,7 @@ object ServerStatus {
 
     /** The hero title for a state. */
     fun title(state: State): String = when (state) {
+        State.VERIFYING -> "● Checking…"
         State.RUNNING_HEALTHY -> "● Running"
         State.RUNNING_ATTENTION -> "● Running — needs attention"
         // Deliberately not "Running": that word is the lie this state replaces.
@@ -169,6 +185,8 @@ object ServerStatus {
         // A running server that also carries an error is not possible (a successful bind
         // clears it), but if that state ever appears, the error is still the more useful
         // line to show than the address. Fail toward information.
+        State.VERIFYING ->
+            "Verifying on ${bindAddress.ifBlank { "?" }}:$port — a self-check is about to run."
         State.RUNNING_HEALTHY, State.RUNNING_ATTENTION ->
             // The EMAIL is deliberately absent (Mido, 2026-11-03: *"move email from home, it
             // belongs to the google plugin"*). It is a fact about the ACCOUNT, not about the
@@ -183,6 +201,7 @@ object ServerStatus {
 
     /** One-line summary for the Setup checklist row, kept in step with the hero. */
     fun checklistValue(state: State, bindAddress: String, port: Int): String = when (state) {
+        State.VERIFYING -> "checking on ${bindAddress.ifBlank { "?" }}:$port"
         State.RUNNING_HEALTHY, State.RUNNING_ATTENTION ->
             "running on ${bindAddress.ifBlank { "?" }}:$port"
         // "stopped" beside a red "Could not start" reads like a contradiction.

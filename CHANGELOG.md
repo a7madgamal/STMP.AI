@@ -13,7 +13,7 @@ change from undoing it. Dates are on each heading; find a release's commit with
 `git log --oneline --grep "<version>"` — see the note below on why an entry cannot carry its own
 hash.
 
-Current build: **v0.56.1 (build 448)**.
+Current build: **v0.56.2 (build 449)**.
 
 ---
 
@@ -6041,11 +6041,17 @@ devDependencies. `node_modules/` is gitignored.
 - `Liveness` is now a pure three-state machine — `VERIFYING` / `SERVING` / `NOT_ANSWERING` — where only `SERVING` paints green. A bind no longer declares success (binding is not accepting), and a rebind clears the last probe so the old address's verdict cannot vouch for the new one. Evidence older than three watchdog intervals is `NOT_ANSWERING`, because that means the watchdog itself stopped.
 - Both changes were written test-first: `AttendanceBellTest` (9 cases) and `BridgeLivenessTest` (9 cases) were run and their failures recorded before the implementations existed. 1168 tests, 0 failures.
 
-## 0.56.1 (build 448) — 2026-11-29 — CURRENT
+## 0.56.1 (build 448) — 2026-11-29
 - **Fixed: a fresh start showed "Not answering" for a full minute.** 0.56.0 made green honest — only `SERVING` paints it — but the first probe still ran one watchdog interval after the bind, so a healthy bridge sat in `VERIFYING` for 60 seconds while the screen rendered that as a failure. The probe now runs immediately on a bind and immediately on a rebind; the wait between "we have not checked" and "it works" is one local connect, not a minute.
 - **The watchdog logs every verdict**, `watchdog: probe ok|FAILED on <addr>:<port>`, and every probe now marks itself as post-rebind. Without that line there was no record of what the phone believed, which is the second half of why a green light over a refused socket took so long to diagnose.
 - The unresponsive title reads **`● Not answering the self-check`**: the old wording read as a claim about the network, when the fact is that the app's own probe failed.
 - Turning the server off and on does not clear a stale verdict by itself — it now does, because the restart binds, probes at once, and the result replaces the old one within a second.
+
+## 0.56.2 (build 449) — 2026-11-29 — CURRENT
+- **The verifying state is visible now.** 0.56.1 made the probe run immediately, which hid the gap but did not model it: between the bind and the first successful connect the honest answer is "checking", and the screen had only "Running" or "Not answering" to choose from — so an unverified bind rendered as a failure. That is how a working bridge came to be painted red.
+- `ServerStatus.State.VERIFYING` is its own state: `● Checking…`, the address, and a sentence saying a self-check is about to run. Neutral surface, muted ink — not the danger colours, because nothing has failed.
+- It is checked BEFORE `RUNNING_HEALTHY` and before `UNRESPONSIVE`, for the same reason `UNRESPONSIVE` is checked first: nothing below may claim health, or failure, on an unverified bind. `VERIFYING` needs both `serverUp` and a liveness answer of `VERIFYING`, so a stopped server still reads `Stopped` / `Could not start`.
+- Three cases added to `ServerStatusTest`: VERIFYING is not a failure, outranks healthy, outranks unresponsive.
 
 ## Keeping this file honest
 

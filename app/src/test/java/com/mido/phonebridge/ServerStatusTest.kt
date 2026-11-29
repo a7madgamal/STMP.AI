@@ -183,4 +183,49 @@ class ServerStatusTest {
         val titles = ServerStatus.State.entries.map { ServerStatus.title(it) }
         assertEquals(titles.size, titles.toSet().size)
     }
+
+    @Test
+    fun `a bound server whose self-check has not run yet is VERIFYING, not a failure`() {
+        // The defect this pins: 0.56.0 required a real connect before claiming health, correctly,
+        // but rendered the wait as "Not answering". A working bridge painted red is worse than a
+        // slow honest label.
+        val state = ServerStatus.state(
+            serverUp = true,
+            alive = false,
+            listenerOk = true,
+            notifOk = true,
+            lastError = "",
+            verifying = true,
+        )
+        assertEquals(ServerStatus.State.VERIFYING, state)
+        assertEquals("● Checking…", ServerStatus.title(state))
+        assertTrue(ServerStatus.detail(state, "", "100.0.0.1", 8787).contains("curring") ||
+            ServerStatus.detail(state, "", "100.0.0.1", 8787).contains("Verifying"))
+    }
+
+    @Test
+    fun `VERIFYING outranks healthy, so an unverified bind is never green`() {
+        val state = ServerStatus.state(
+            serverUp = true,
+            alive = true,
+            listenerOk = true,
+            notifOk = true,
+            lastError = "",
+            verifying = true,
+        )
+        assertEquals(ServerStatus.State.VERIFYING, state)
+    }
+
+    @Test
+    fun `VERIFYING outranks unresponsive, because there is nothing to call failed yet`() {
+        val state = ServerStatus.state(
+            serverUp = true,
+            alive = false,
+            listenerOk = false,
+            notifOk = false,
+            lastError = "",
+            verifying = true,
+        )
+        assertEquals(ServerStatus.State.VERIFYING, state)
+    }
 }
