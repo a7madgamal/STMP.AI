@@ -13,7 +13,7 @@ change from undoing it. Dates are on each heading; find a release's commit with
 `git log --oneline --grep "<version>"` — see the note below on why an entry cannot carry its own
 hash.
 
-Current build: **v0.56.0 (build 447)**.
+Current build: **v0.56.1 (build 448)**.
 
 ---
 
@@ -6034,12 +6034,18 @@ devDependencies. `node_modules/` is gitignored.
 - The handler logs its own lifecycle: `upload start` with the declared size and the REAL granted folder label, `upload ok` with elapsed time, `upload SHORT` saying the body stream ended early, and `upload FAILED` with the cause. A short read raises `incomplete_body` and a thrown write raises `upload_failed` — the two are now distinguishable from the log alone, which they were not.
 - New `UploadRollbackTest` (6 cases) pins the sentence in both boxes, the cause, the wrapped cause, and the truncation.
 
-## 0.56.0 (build 447) — 2026-11-29 — CURRENT
+## 0.56.0 (build 447) — 2026-11-29
 - **The phone now rings a bell when an unattended request was refused for an unlock.** With the vault shut and nobody at the screen, `BridgeService` refuses before anything is drawn and the vault prompt is unreachable twice over: `VaultUnlockGate` runs ABOVE the attendance check, and a `BiometricPrompt` does not display over a locked keyguard. The human saw nothing and the only trace was a `403` in a response a scheduled caller forgot. Reported on device: *"even if the bridge is locked I expect to see the unlock dialog"*.
 - The bell is a notification, not a prompt: `STMP has a request waiting` plus the endpoint and caller, deduplicated to one per 30s, tapping it opens `VaultUnlockActivity`. **It approves nothing** — the request then walks its normal gate, where the human reads the real target. Silent when the vault is already open and only the mode stands in the way, and silent for a vault that can never open (ABSENT/ORPHANED/UNRECOVERABLE), because a bell that points at an impossible prompt trains the human to ignore bells.
 - **Fixed: the bridge could paint green having never accepted one connection.** `isVerifiedAlive()` returned `true` when no probe had run yet and was seeded `true` on a successful bind, so a service that bound and then lost its address kept claiming health. Found live: the phone showed green while its tailnet address answered `Connection refused`, with `tailscale status` reporting the device `active; direct` — the host was reachable and the socket was not.
 - `Liveness` is now a pure three-state machine — `VERIFYING` / `SERVING` / `NOT_ANSWERING` — where only `SERVING` paints green. A bind no longer declares success (binding is not accepting), and a rebind clears the last probe so the old address's verdict cannot vouch for the new one. Evidence older than three watchdog intervals is `NOT_ANSWERING`, because that means the watchdog itself stopped.
 - Both changes were written test-first: `AttendanceBellTest` (9 cases) and `BridgeLivenessTest` (9 cases) were run and their failures recorded before the implementations existed. 1168 tests, 0 failures.
+
+## 0.56.1 (build 448) — 2026-11-29 — CURRENT
+- **Fixed: a fresh start showed "Not answering" for a full minute.** 0.56.0 made green honest — only `SERVING` paints it — but the first probe still ran one watchdog interval after the bind, so a healthy bridge sat in `VERIFYING` for 60 seconds while the screen rendered that as a failure. The probe now runs immediately on a bind and immediately on a rebind; the wait between "we have not checked" and "it works" is one local connect, not a minute.
+- **The watchdog logs every verdict**, `watchdog: probe ok|FAILED on <addr>:<port>`, and every probe now marks itself as post-rebind. Without that line there was no record of what the phone believed, which is the second half of why a green light over a refused socket took so long to diagnose.
+- The unresponsive title reads **`● Not answering the self-check`**: the old wording read as a claim about the network, when the fact is that the app's own probe failed.
+- Turning the server off and on does not clear a stale verdict by itself — it now does, because the restart binds, probes at once, and the result replaces the old one within a second.
 
 ## Keeping this file honest
 

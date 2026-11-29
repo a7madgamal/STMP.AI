@@ -123,7 +123,7 @@ class ServerStatusTest {
         assertEquals(ServerStatus.State.UNRESPONSIVE, state)
         // Must NOT say "Running": that word is the lie being fixed.
         assertTrue(!ServerStatus.title(state).contains("Running"))
-        assertEquals("● Not answering", ServerStatus.title(state))
+        assertEquals("● Not answering the self-check", ServerStatus.title(state))
         // The checklist row must not contradict the hero above it.
         assertTrue(!ServerStatus.checklistValue(state, "100.64.0.11", 8787).contains("running"))
     }

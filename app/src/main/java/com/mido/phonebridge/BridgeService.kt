@@ -435,10 +435,17 @@ class BridgeService : Service() {
         cancelStatusNotification()
         markRunning(true)
         // A successful bind proves the socket object exists, not that a caller can reach it. The
-        // watchdog's first real connect is what turns this green.
+        // watchdog's first real connect is what turns this green — but the probe must be
+        // IMMEDIATE here, not one interval away.
+        //
+        // Found on device 2026-11-29 (0.56.0): after a fresh start the screen said "Not answering"
+        // for a full minute, because `lastProbeAtMs == 0` was VERIFYING only until the first probe
+        // ran 60s later, and the label for VERIFYING read as a failure to the human. One probe
+        // right now costs a local connect and turns the honest answer into a useful one.
         lastProbeAtMs = 0L
         lastProbeAfterRebind = false
-        startWatchdog()
+        lastProbeOk = false
+        startWatchdog(immediate = true)
         warmModel()
         return START_STICKY
     }
@@ -675,9 +682,11 @@ class BridgeService : Service() {
      * it cannot fix is "there is no tailnet address", and that is exactly what the notification
      * reports.
      */
-    private fun startWatchdog() {
+    private fun startWatchdog(immediate: Boolean = false) {
         watchdogHandler.removeCallbacksAndMessages(null)
-        watchdogHandler.postDelayed(watchdogTick, WATCHDOG_INTERVAL_MS)
+        // Zero delay on a fresh bind: the difference between "we have not checked" and "it works"
+        // should be one local connect, not a minute of a red-looking screen.
+        watchdogHandler.postDelayed(watchdogTick, if (immediate) 0L else WATCHDOG_INTERVAL_MS)
     }
 
     // The explicit `: Runnable` is REQUIRED, not style: the object reschedules ITSELF, and
@@ -708,6 +717,11 @@ class BridgeService : Service() {
         if (destroyed) return
         lastProbeOk = ok
         lastProbeAtMs = System.currentTimeMillis()
+        lastProbeAfterRebind = true
+        // Logged unconditionally: the status surface is derived from these two fields, and a
+        // reason-less "Not answering" is exactly the class of thing that cost this session an
+        // hour. One line a minute, and it is the only record of what the phone believed.
+        Debug.log("watchdog: probe ${if (ok) "ok" else "FAILED"} on $bindAddress:$PORT")
         if (!ok && server != null) {
             Debug.log("watchdog: server not answering on $bindAddress:$PORT — rebinding")
             watchdogHandler.post { rebind() }
@@ -750,6 +764,10 @@ class BridgeService : Service() {
             lastProbeAfterRebind = false
             cancelStatusNotification()
             markRunning(true)
+            // Probe straight away so a successful rebind becomes SERVING instead of sitting in
+            // VERIFYING until the next interval.
+            lastProbeOk = false
+            startWatchdog(immediate = true)
             Debug.log("watchdog: rebound on $bind:$PORT")
         } catch (e: Exception) {
             lastError = "Could not bind port $PORT: ${e.message ?: e.javaClass.simpleName}".trim()

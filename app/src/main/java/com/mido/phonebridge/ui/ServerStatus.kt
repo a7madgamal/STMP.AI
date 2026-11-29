@@ -90,7 +90,10 @@ object ServerStatus {
         State.RUNNING_HEALTHY -> "● Running"
         State.RUNNING_ATTENTION -> "● Running — needs attention"
         // Deliberately not "Running": that word is the lie this state replaces.
-        State.UNRESPONSIVE -> "● Not answering"
+        // Names the check, so "Not answering" reads as the app's own probe failing rather than as
+        // a report the phone cannot reach itself — and so the next question ("did the probe run?")
+        // is answerable from the title.
+        State.UNRESPONSIVE -> "● Not answering the self-check"
         State.FAILED -> "● Could not start"
         State.STOPPED -> "● Stopped"
     }
