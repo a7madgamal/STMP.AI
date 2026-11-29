@@ -90,15 +90,17 @@ class JwtActivity : Activity() {
         }
         content.addView(header)
 
-        content.addView(Theme.sectionHeader(this, "JWT credentials"))
+        // **ONE list, and the `+` belongs to it.** This screen used to carry a full-width ADD
+        // CREDENTIAL button HERE and a second section ("Upload folder") below, so the page read as
+        // two lists of the same kind and "add" looked like it opened another one. Mido, 2026-11-29:
+        // *"I expected add to just add not show yet another list"*.
+        //
+        // The folder is not a collection — there is exactly one folder, or none — so it is a header
+        // CONTROL on the list it feeds, not a section of its own.
+        content.addView(addRow())
+
         listContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(listContainer)
-
-        val addBtn = Theme.button(this, "ADD CREDENTIAL", Theme.ButtonStyle.SUCCESS) { addDialog() }
-        addBtn.layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-        ).apply { topMargin = Theme.dp(this@JwtActivity, 12) }
-        content.addView(addBtn)
 
         content.addView(
             Theme.text(
@@ -110,7 +112,8 @@ class JwtActivity : Activity() {
             ).apply { setPadding(0, Theme.dp(this@JwtActivity, 14), 0, 0) },
         )
 
-        content.addView(Theme.sectionHeader(this, "Upload folder"))
+        // The grant state rides in the same header row area, under the list, as one line of text —
+        // not a second heading over a second list.
         folderContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(folderContainer)
 
@@ -163,6 +166,26 @@ class JwtActivity : Activity() {
      * plugin still saying "no folder" needs the sentence to say these are separate — otherwise the
      * two screens look like they disagree about the same thing.
      */
+    /**
+     * The list header: the title, a `+`, and the upload-folder state.
+     *
+     * **`ADD CREDENTIAL` is gone as a block button.** The verb now lives in the sheet the `+` opens
+     * ("Add JWT credential"), so the page has one obvious way to add and no green block that looks
+     * like a second section.
+     */
+    private fun addRow(): LinearLayout {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val header = Theme.sectionHeaderWithAction(this, "JWT credentials", "+ Add") { addRow() }
+        header.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        row.addView(header)
+        row.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        return row
+    }
+
     private fun renderFolder() {
         folderContainer.removeAllViews()
         // **The REAL folder, asked of the provider — not the expected one.** A label that echoes the

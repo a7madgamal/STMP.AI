@@ -13,7 +13,7 @@ change from undoing it. Dates are on each heading; find a release's commit with
 `git log --oneline --grep "<version>"` — see the note below on why an entry cannot carry its own
 hash.
 
-Current build: **v0.57.0 (build 450)**.
+Current build: **v0.58.0 (build 451)**.
 
 ---
 
@@ -6053,13 +6053,21 @@ devDependencies. `node_modules/` is gitignored.
 - It is checked BEFORE `RUNNING_HEALTHY` and before `UNRESPONSIVE`, for the same reason `UNRESPONSIVE` is checked first: nothing below may claim health, or failure, on an unverified bind. `VERIFYING` needs both `serverUp` and a liveness answer of `VERIFYING`, so a stopped server still reads `Stopped` / `Could not start`.
 - Three cases added to `ServerStatusTest`: VERIFYING is not a failure, outranks healthy, outranks unresponsive.
 
-## 0.57.0 (build 450) — 2026-11-29 — CURRENT
+## 0.57.0 (build 450) — 2026-11-29
 - **SSH connections take an optional description: what the machine is, and when to use it.** A name is a label (`evox2`, `bluehost`) and says nothing about what the box is for, so every caller had to be briefed out of band — and a wrong guess costs a human an approval tap on a command sent to the wrong machine. Mido, 2026-11-29: *"add an optional description where user can describe what this machine is and when to use it, expose in all related endpoints"*.
 - Shown on the **approval card** as a `MACHINE` row above the command (omitted entirely when blank — an empty row is a defect only non-empty tests miss), in **`GET /help`**, in **`/debug`**, on the **SSH screen's list**, and in the **create dialog**. Existing connections are editable too, through a `describe` action on each card: a description that cannot be corrected is worse than none.
 - **`/help`'s `sshConnections` changed shape** from an array of strings to an array of objects `{name, description}` — `name` always present. That is a breaking change for a caller that consumed the old array, so **contractVersion 9 → 10**, and `HelpContractTest` pins the new shape so a later edit cannot revert it silently.
 - The field **defaults to empty rather than nullable** ("the human has not said" IS empty), is read through the same null-safe helper the host-key fingerprint uses — Android's `optString` turns a JSON null into the literal string `"null"`, a bug that already shipped once on the fingerprint — and is bounded at 500 characters, refused on write with the limit named. Stored values are read as-is: a stored value is data, not input.
 - **It never affects authorisation.** Host allowlist, pinned fingerprint and vault key are untouched; prose that says "safe to delete anything" grants nothing.
 - Written test-first: `SshDescriptionTest` (11 cases) was red before the field existed. 1183 tests, 0 failures.
+
+## 0.58.0 (build 451) — 2026-11-29 — CURRENT
+- **The JWT screen had two lists of the same kind, and ADD looked like it opened another one.** 0.55.1 put the Upload-folder section beside the credential list, so the page read as a list of lists. The four credential screens had also drifted apart — some listed on the main screen, some behind a tap, Secrets had two ADD buttons. Mido, 2026-11-29: *"I expected add to just add not show yet another list"*, *"some show list on main screen and some don't — it's complete crap"*.
+- **One rule, applied to all four screens: one list, and the `+` on it.** `Theme.sectionHeaderWithAction` puts the title, a rule and a quiet `+ Add` in the list's own header; the verb lives in the sheet it opens. Every full-width ADD block button is gone, which is what made a page read as a stack of lists instead of one page with one list.
+- **The upload folder is a header control, not a section.** There is exactly one folder or none, so a heading plus a paragraph plus a button for a single boolean was making the JWT and OAuth screens look like they held two collections. It now sits under the list as one line of state.
+- **OAuth's import moved into the header** beside `+ Add` — it fills the same list, so it belongs to the list's actions, not to a section of its own. **Secrets' two buttons became one**: `+ Add` opens a sheet whose first question is *from template* or *blank*, because a template is a faster blank form and not a different kind of thing.
+- **Delete is separated everywhere.** SSH put `delete` in the same row as `copy public key` and `describe`; it now sits alone, the rule Secrets already used, because a destructive control one key away from a harmless one is where a mis-tap lands.
+- **`CredentialScreenShapeTest`** keeps it that way: a source scan asserting each screen declares one `listContainer`, attaches it once, has at most one section header, routes ADD through a single `addRow()`, and carries no full-width ADD button. Written first — it failed on three counts before this change. 1188 tests, 0 failures.
 
 ## Keeping this file honest
 

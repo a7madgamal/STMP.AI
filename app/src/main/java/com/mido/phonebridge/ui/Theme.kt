@@ -901,6 +901,79 @@ object Theme {
      *  The rule is a painted [SquiggleRule], not a background fill: a background has no concept
      *  of "just the bottom edge", and the first attempt at that turned every header into a solid
      *  salmon bar. */
+    /**
+     * A section header with its action: the title, a rule, and a quiet `+`.
+     *
+     * **Why the `+` is here rather than a full-width button under the list.** A green block button
+     * per section turned a page into a stack of lists, and on the credential screens "ADD" then read
+     * as opening yet another list instead of inserting a row (Mido, 2026-11-29: *"I expected add to
+     * just add not show yet another list"*). The `+` belongs to the LIST it fills, so it sits in the
+     * list's own header, and the verb lives in the sheet it opens ("Add SSH connection").
+     *
+     * It is a text chip rather than a MaterialButton on purpose: at 16sp in the accent colour it
+     * reads as part of the heading, which is what it is. A button here would re-introduce the block
+     * that made the page look like a stack of lists.
+     */
+    fun sectionHeaderWithAction(
+        ctx: Context,
+        text: String,
+        action: String,
+        secondaryLabel: String? = null,
+        primary: () -> Unit = {},
+        secondary: (() -> Unit)? = null,
+    ): LinearLayout {
+        val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        val title = sectionHeader(ctx, text)
+        // The header carries its own top padding and bottom margin; inside a row only the flexible
+        // width matters, so it pushes the action to the trailing edge.
+        title.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        row.addView(title)
+        val chip = TextView(ctx).apply {
+            this.text = action
+            textSize = TEXT_TITLE_SP
+            typeface = bodyFont(ctx, bold = true)
+            setTextColor(ACCENT)
+            setPadding(dp(ctx, 12), dp(ctx, 22), 0, dp(ctx, 10))
+            isClickable = true
+            isFocusable = true
+            // The whole label area is the target, and a ripple says it is one.
+            background = android.util.TypedValue().let {
+                ctx.obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackgroundBorderless))
+                    .let { ta ->
+                        val d = ta.getDrawable(0)
+                        ta.recycle()
+                        d
+                    }
+            }
+            setOnClickListener { primary() }
+        }
+        chip.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        )
+        row.addView(chip)
+        // A second, quieter verb for the same list (OAuth's `import`). Muted ink so the primary
+        // `+` stays the one thing the eye lands on.
+        if (secondaryLabel != null && secondary != null) {
+            val quiet = TextView(ctx).apply {
+                this.text = secondaryLabel
+                textSize = TEXT_DETAIL_SP
+                typeface = bodyFont(ctx, bold = true)
+                setTextColor(ON_SURFACE_VARIANT)
+                setPadding(dp(ctx, 10), dp(ctx, 24), 0, dp(ctx, 12))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { secondary.invoke() }
+            }
+            row.addView(quiet)
+        }
+        row.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        )
+        return row
+    }
+
     fun sectionHeader(ctx: Context, text: String): TextView = TextView(ctx).apply {
         this.text = text.uppercase()
         // 16sp (Mido, 2026-11-03: *"increase its font size a little"*). These are the only

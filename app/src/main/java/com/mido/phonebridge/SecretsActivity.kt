@@ -19,6 +19,7 @@ import com.mido.phonebridge.core.PluginError
 import com.mido.phonebridge.core.SecretTemplate
 import com.mido.phonebridge.core.SecretTemplates
 import com.mido.phonebridge.core.SecretVault
+import com.mido.phonebridge.ui.PaperDialog
 import com.mido.phonebridge.ui.Theme
 import com.mido.phonebridge.ui.showDestructive
 import com.mido.phonebridge.ui.showSecure
@@ -66,25 +67,16 @@ class SecretsActivity : Activity() {
         }
         content.addView(header)
 
-        content.addView(Theme.sectionHeader(this, "Secrets"))
+        // **ONE list, one `+`.** ADD SECRET and ADD FROM TEMPLATE were two full-width buttons, so
+        // the screen offered a choice before the user knew what the choice was. A template is a
+        // faster blank form, not a different kind of thing — so it is the FIRST question inside the
+        // sheet the `+` opens, and the page has one list and one way in (Mido, 2026-11-29).
+        content.addView(
+            Theme.sectionHeaderWithAction(this, "Secrets", "+ Add") { addRow() }
+        )
+
         listContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(listContainer)
-
-        val addBtn = Theme.button(this, "ADD SECRET", Theme.ButtonStyle.SUCCESS) { addSecretDialog() }
-        addBtn.layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = Theme.dp(this@SecretsActivity, 12) }
-        content.addView(addBtn)
-
-        // Templates are a separate entry point, not a change to the free-form dialog: manual
-        // entry has to keep working exactly as it did, because most secrets are not on any list.
-        val templateBtn = Theme.button(this, "ADD FROM TEMPLATE", Theme.ButtonStyle.NEUTRAL) {
-            pickTemplate()
-        }
-        templateBtn.layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = Theme.dp(this@SecretsActivity, 8) }
-        content.addView(templateBtn)
 
         root.addView(scroll)
         setContentView(Theme.inset(root))
@@ -95,6 +87,41 @@ class SecretsActivity : Activity() {
         super.onResume()
         render()
     }
+
+    /**
+     * The one way in: blank, or from a template.
+     *
+     * **The choice moved INSIDE the flow.** Two block buttons ("ADD SECRET" / "ADD FROM TEMPLATE")
+     * asked the user to pick a path before knowing what either looked like, and made the page read
+     * as a stack of actions. Here the first question is the only one that differs between the two
+     * paths, and manual entry stays exactly as it was — most secrets are not on any list.
+     */
+    private fun addChoiceSheet() {
+        PaperDialog.show(
+            ctx = this,
+            title = "Add secret",
+            body = Theme.text(
+                this,
+                "A template pre-fills the name, docs link and allowed hosts for a known service. " +
+                    "A blank secret asks for those yourself, which is the only option for a service " +
+                    "that has no template.",
+                Theme.TEXT_DETAIL_SP, Theme.ON_SURFACE_VARIANT,
+            ),
+            actions = listOf(
+                "from template" to { pickTemplate() },
+                "blank" to { addSecretDialog() },
+            ),
+            style = { index ->
+                if (index == 0) Theme.ButtonStyle.PRIMARY else Theme.ButtonStyle.NEUTRAL
+            },
+        )
+    }
+
+    /**
+     * The single way to add: the list's own `+`. Named so the shape test can assert every
+     * credential screen has exactly one entry point for adding.
+     */
+    private fun addRow() = addChoiceSheet()
 
     private fun render() {
         val unlocked = SecretVault.isUnlocked()

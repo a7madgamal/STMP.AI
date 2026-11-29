@@ -65,15 +65,11 @@ class SshActivity : Activity() {
         }
         content.addView(header)
 
-        content.addView(Theme.sectionHeader(this, "SSH connections"))
+        content.addView(
+            Theme.sectionHeaderWithAction(this, "SSH connections", "+ Add") { addDialog() }
+        )
         listContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(listContainer)
-
-        val addBtn = Theme.button(this, "ADD CONNECTION", Theme.ButtonStyle.SUCCESS) { addDialog() }
-        addBtn.layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = Theme.dp(this@SshActivity, 12) }
-        content.addView(addBtn)
 
         content.addView(
             Theme.text(
@@ -212,13 +208,21 @@ class SshActivity : Activity() {
             )
 
             val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            // **Fixed order, destructive separated.** Reading actions first, the one edit next, and
+            // delete on its own line away from them — the same rule Secrets uses, because a
+            // destructive control one key away from a harmless one is where a mis-tap lands.
             buttons.addView(small("copy public key") { copyPublicKey(label, conn) })
             // Editing the description only: the key, host, port and user are a connection's
             // IDENTITY and are pinned against in the vault, so changing them is delete-and-recreate,
             // not an edit. A description that cannot be corrected, though, is worse than none.
             buttons.addView(small("describe") { editDescription(label, vaultName, conn) })
-            buttons.addView(small("delete") { confirmDelete(label, vaultName) })
             card.addView(buttons)
+            val destructive = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.END
+            }
+            destructive.addView(small("delete") { confirmDelete(label, vaultName) })
+            card.addView(destructive)
 
             listContainer.addView(card)
         }
@@ -350,6 +354,14 @@ class SshActivity : Activity() {
      * immediately afterwards, because a connection with no key installed on the server cannot do
      * anything and the human needs the line right then.
      */
+    /**
+     * The single way to add a connection: the list's own `+`.
+     *
+     * Kept as a named entry point rather than an inline lambda so the shape test can assert every
+     * credential screen routes ADD through exactly one place.
+     */
+    private fun addRow() = addDialog()
+
     private fun addDialog() {
         if (!SecretVault.isUnlocked()) {
             toast("vault locked — unlock the app first")

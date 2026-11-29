@@ -85,28 +85,25 @@ class OauthActivity : Activity() {
         }
         content.addView(header)
 
-        content.addView(Theme.sectionHeader(this, "OAuth credentials"))
+        // **ONE list, with the `+` on it.** A full-width ADD button plus a second "Upload folder"
+        // section made this page read as two lists of credentials — the same duplicate Mido hit on
+        // the JWT screen (2026-11-29: *"I expected add to just add not show yet another list"*).
+        // Import is a header action too: it is another way to fill this same list, not a section.
+        // **ONE list, with both ways to fill it in its header.** A full-width ADD button plus a
+        // separate "Upload folder" section made this page read as two lists of credentials — the
+        // same duplicate Mido hit on the JWT screen (2026-11-29: *"I expected add to just add not
+        // show yet another list"*). Import is not a section either: it fills this same list.
+        content.addView(
+            Theme.sectionHeaderWithAction(
+                this, "OAuth credentials", "+ Add",
+                primary = { addRow() },
+                secondaryLabel = "import",
+                secondary = { importClientJson() },
+            )
+        )
+
         listContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(listContainer)
-
-        val addBtn = Theme.button(this, "ADD CREDENTIAL", Theme.ButtonStyle.SUCCESS) { addDialog() }
-        addBtn.layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-        ).apply { topMargin = Theme.dp(this@OauthActivity, 12) }
-        content.addView(addBtn)
-
-        // **Import is its own button, and it runs BEFORE the form exists.**
-        //
-        // The alternative — a picker opened from inside the dialog — has to deliver its result into
-        // that dialog's fields, across a possible activity restart. Picking first turns the import
-        // into plain data handed to `addDialog()`, so the form is built once and already filled.
-        val importBtn = Theme.button(this, "IMPORT CLIENT JSON", Theme.ButtonStyle.NEUTRAL) {
-            importClientJson()
-        }
-        importBtn.layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-        ).apply { topMargin = Theme.dp(this@OauthActivity, 8) }
-        content.addView(importBtn)
 
         content.addView(
             Theme.text(
@@ -143,6 +140,12 @@ class OauthActivity : Activity() {
     }
 
     // --- rendering ------------------------------------------------------------
+
+    /**
+     * The single way to add: the list's own `+`. Named so the shape test can assert every
+     * credential screen has exactly one entry point for adding.
+     */
+    private fun addRow() = addDialog()
 
     private fun render() {
         val unlocked = SecretVault.isUnlocked()
