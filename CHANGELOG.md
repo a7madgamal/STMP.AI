@@ -13,7 +13,7 @@ change from undoing it. Dates are on each heading; find a release's commit with
 `git log --oneline --grep "<version>"` — see the note below on why an entry cannot carry its own
 hash.
 
-Current build: **v0.58.0 (build 451)**.
+Current build: **v0.58.1 (build 452)**.
 
 ---
 
@@ -6061,13 +6061,19 @@ devDependencies. `node_modules/` is gitignored.
 - **It never affects authorisation.** Host allowlist, pinned fingerprint and vault key are untouched; prose that says "safe to delete anything" grants nothing.
 - Written test-first: `SshDescriptionTest` (11 cases) was red before the field existed. 1183 tests, 0 failures.
 
-## 0.58.0 (build 451) — 2026-11-29 — CURRENT
+## 0.58.0 (build 451) — 2026-11-29
 - **The JWT screen had two lists of the same kind, and ADD looked like it opened another one.** 0.55.1 put the Upload-folder section beside the credential list, so the page read as a list of lists. The four credential screens had also drifted apart — some listed on the main screen, some behind a tap, Secrets had two ADD buttons. Mido, 2026-11-29: *"I expected add to just add not show yet another list"*, *"some show list on main screen and some don't — it's complete crap"*.
 - **One rule, applied to all four screens: one list, and the `+` on it.** `Theme.sectionHeaderWithAction` puts the title, a rule and a quiet `+ Add` in the list's own header; the verb lives in the sheet it opens. Every full-width ADD block button is gone, which is what made a page read as a stack of lists instead of one page with one list.
 - **The upload folder is a header control, not a section.** There is exactly one folder or none, so a heading plus a paragraph plus a button for a single boolean was making the JWT and OAuth screens look like they held two collections. It now sits under the list as one line of state.
 - **OAuth's import moved into the header** beside `+ Add` — it fills the same list, so it belongs to the list's actions, not to a section of its own. **Secrets' two buttons became one**: `+ Add` opens a sheet whose first question is *from template* or *blank*, because a template is a faster blank form and not a different kind of thing.
 - **Delete is separated everywhere.** SSH put `delete` in the same row as `copy public key` and `describe`; it now sits alone, the rule Secrets already used, because a destructive control one key away from a harmless one is where a mis-tap lands.
 - **`CredentialScreenShapeTest`** keeps it that way: a source scan asserting each screen declares one `listContainer`, attaches it once, has at most one section header, routes ADD through a single `addRow()`, and carries no full-width ADD button. Written first — it failed on three counts before this change. 1188 tests, 0 failures.
+
+## 0.58.1 (build 452) — 2026-11-29 — CURRENT
+- **A refusal now names the door.** `403 denied — gate unavailable: screen off or device locked` was one sentence for a policy refusal, a vault-session refusal, and a genuinely dark phone, so a caller could do nothing with it — the exact ambiguity that made an investigation on 2026-11-29 stall with the vault open and the gate on automatic. The detail now says which is true: the attendance fact plus *mode is paranoid, which needs someone at the screen* / *vault session is closed* / *unattended work is not allowed by this rule*.
+- **Every gated request logs both facts**, one line: `gate: <plugin>/<verb> attendance=<attended|screen off|device locked|both> mode=<mode> vault=<open|shut> unattendedAllowed=<bool>`. Until now there was no record of what the phone believed about screen and lock at the moment it refused, which is why the cause had to be guessed.
+- **`isDeviceLocked` replaces `isKeyguardLocked`.** The old call reports whether a keyguard EXISTS, and with no lock screen configured it can answer `true` on a phone the human is holding — reading as "locked" forever. `isDeviceLocked` is the lock-SCREEN state, which is the question being asked.
+- `Attendance` is now a data class carrying both facts, so `why()` cannot disagree with `attended`; a test caught exactly that (`why()` fell through to "device locked" for an attended phone) before this shipped.
 
 ## Keeping this file honest
 

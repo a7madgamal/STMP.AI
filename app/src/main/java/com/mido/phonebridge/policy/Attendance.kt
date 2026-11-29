@@ -10,10 +10,44 @@ import android.os.PowerManager
  * Screen off or locked both count as unattended. The distinction between them does
  * not matter here: in both cases nobody is looking.
  */
-fun isAttended(ctx: Context): Boolean {
+fun isAttended(ctx: Context): Boolean = attendance(ctx).attended
+
+/**
+ * The two facts behind [isAttended], named, so a refusal can say WHICH one failed.
+ *
+ * **Why this exists.** `gate unavailable: screen off or device locked` was one sentence for two
+ * different states, and on 2026-11-29 that ambiguity cost a session: Mido had the vault open and the
+ * mode on automatic, and the refusal was indistinguishable from "the mode is Paranoid". A caller
+ * could do nothing with it. Returning both facts lets the refusal name the one that would change the
+ * answer, and lets the log record both for later.
+ *
+ * `deviceLocked` uses `isDeviceLocked` (the lock SCREEN state) rather than `isKeyguardLocked`
+ * (whether a keyguard exists): with no lock screen configured, `isKeyguardLocked` can answer `true`
+ * on a phone the human is holding, which reads as "locked" forever.
+ */
+data class Attendance(val screenOn: Boolean, val deviceLocked: Boolean) {
+    val attended: Boolean get() = screenOn && !deviceLocked
+
+    /**
+     * `screen off`, `device locked`, or both — the reason nobody is looking.
+     *
+     * **Never says "device locked" about a phone in someone's hand.** An attended device has no
+     * "why" to report, so it says so rather than falling through to the locked branch: a diagnostic
+     * string that can contradict the fact it was printed to explain is how a bug report becomes a
+     * red herring.
+     */
+    fun why(): String = when {
+        attended -> "attended"
+        !screenOn && deviceLocked -> "screen off and device locked"
+        !screenOn -> "screen off"
+        else -> "device locked"
+    }
+}
+
+fun attendance(ctx: Context): Attendance {
     val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
     val km = ctx.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-    return isAttended(pm.isInteractive, km.isKeyguardLocked)
+    return Attendance(screenOn = pm.isInteractive, deviceLocked = km.isDeviceLocked)
 }
 
 /**

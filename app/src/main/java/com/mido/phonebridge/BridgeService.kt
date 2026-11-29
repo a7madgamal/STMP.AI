@@ -48,6 +48,7 @@ import com.mido.phonebridge.plugins.gmail.GmailPlugin
 import com.mido.phonebridge.plugins.notifications.NotificationsPlugin
 import com.mido.phonebridge.policy.GlobalMode
 import com.mido.phonebridge.policy.AttendanceBell
+import com.mido.phonebridge.policy.attendance
 import com.mido.phonebridge.policy.AttendanceBellNotifier
 import com.mido.phonebridge.policy.Mode
 import com.mido.phonebridge.policy.ModeResolution
@@ -1618,8 +1619,19 @@ class HttpServer(
             // The consequence is stated where the rule is defined, not hidden here: NOTIFY
             // approves on silence, a dark screen guarantees silence, so this is unattended
             // approval — "unlocked once, trusted after", not "someone saw this".
-            val attended = isAttended(ctx)
-            if (!attended && !unattendedAllowed(mode, SecretVault.isUnlocked())) {
+            val attendance = attendance(ctx)
+            val attended = attendance.attended
+            // **Both facts, always, for every gated request.** One line per call, and it is the only
+            // record of what the phone believed about screen and lock at the moment of the
+            // decision — which is what a refusal now names instead of guessing.
+            val vaultOpen = SecretVault.isUnlocked()
+            val unattendedOk = unattendedAllowed(mode, vaultOpen)
+            Debug.log(
+                "gate: ${resolved.plugin.id}/${verb} attendance=${if (attended) "attended" else attendance.why()} " +
+                    "mode=$mode vault=${if (vaultOpen) "open" else "shut"} " +
+                    "unattendedAllowed=$unattendedOk"
+            )
+            if (!attended && !unattendedOk) {
                 draft.decision(
                     Decision(
                         mode.name, decisionSource(resolvedPolicy.source),
@@ -1638,21 +1650,31 @@ class HttpServer(
                 // It approves nothing: tapping opens the unlock screen, then the request walks
                 // its normal gate.
                 runCatching {
-                    val vaultShut = resolved.route.needsVault && !SecretVault.isUnlocked()
                     if (AttendanceBell.shouldRing(
                             attended = false,
                             needsVault = resolved.route.needsVault,
-                            vaultUnlocked = SecretVault.isUnlocked(),
+                            vaultUnlocked = vaultOpen,
                             state = SecretVault.state(ctx),
                             mode = mode,
                         )
                     ) {
                         AttendanceBellNotifier.ring(ctx, "$method $path", callerLabelFor(remote))
-                    } else if (vaultShut) {
-                        Debug.log("gate: unattended + vault shut but no bell ($mode, ${SecretVault.state(ctx)})")
                     }
                 }.onFailure { Debug.log("bell: decision failed: ${it.message}") }
-                val obj = err("denied", "gate unavailable: screen off or device locked")
+                // **Name the door that would change the answer.** "screen off or device locked" was
+                // the same sentence for a policy refusal and a vault refusal, which is exactly the
+                // ambiguity that made this undiagnosable (2026-11-29). The caller gets the one fact
+                // they can act on; the log already has both.
+                val detail = if (mode == Mode.PARANOID) {
+                    // The mode requires a present human; no unlock changes that.
+                    "${attendance.why()} · mode is paranoid, which needs someone at the screen"
+                } else if (!vaultOpen) {
+                    "${attendance.why()} · vault session is closed, so unattended work is refused " +
+                        "— open the app once to reopen it"
+                } else {
+                    "${attendance.why()} · unattended work is not allowed by this rule"
+                }
+                val obj = err("denied", detail)
                 draft.response(403, obj.toString())
                 return Dispatched(Response.Status.FORBIDDEN, obj)
             }
