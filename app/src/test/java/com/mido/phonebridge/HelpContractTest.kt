@@ -144,7 +144,7 @@ class HelpContractTest {
          * Not generated: writing the pin by hand is what makes a bump a deliberate act rather
          * than something a script does while you are not looking.
          */
-        const val CONTRACT_VERSION = 9
+        const val CONTRACT_VERSION = 10
 
         val PINNED_ROUTES: Set<String> = setOf(
             "DELETE /audit",
@@ -194,6 +194,23 @@ class HelpContractTest {
             "POST /ssh/{name}",
             "POST /ssh/{name}/detach",
             "POST /tts",
+        )
+    }
+
+    @Test
+    fun `sshConnections entries are objects with a name, not bare strings`() {
+        // A source scan for the same reason the route pin is one: HelpPlugin needs a Context.
+        // Pinned because this shape changed at contract 10 — an array of strings became an array
+        // of objects — and a later edit that reverts it would silently break every caller that
+        // reads `entry["name"]`.
+        val source = File("src/main/java/com/mido/phonebridge/plugins/help/HelpPlugin.kt").readText()
+        assertTrue(
+            "sshConnections must be built as objects carrying \"name\"",
+            source.contains("JSONObject().put(\"name\", sshName)"),
+        )
+        assertTrue(
+            "the description must be exposed alongside the name",
+            source.contains("entry.put(\"description\"") ,
         )
     }
 }

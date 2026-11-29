@@ -13,7 +13,7 @@ change from undoing it. Dates are on each heading; find a release's commit with
 `git log --oneline --grep "<version>"` — see the note below on why an entry cannot carry its own
 hash.
 
-Current build: **v0.56.2 (build 449)**.
+Current build: **v0.57.0 (build 450)**.
 
 ---
 
@@ -6047,11 +6047,19 @@ devDependencies. `node_modules/` is gitignored.
 - The unresponsive title reads **`● Not answering the self-check`**: the old wording read as a claim about the network, when the fact is that the app's own probe failed.
 - Turning the server off and on does not clear a stale verdict by itself — it now does, because the restart binds, probes at once, and the result replaces the old one within a second.
 
-## 0.56.2 (build 449) — 2026-11-29 — CURRENT
+## 0.56.2 (build 449) — 2026-11-29
 - **The verifying state is visible now.** 0.56.1 made the probe run immediately, which hid the gap but did not model it: between the bind and the first successful connect the honest answer is "checking", and the screen had only "Running" or "Not answering" to choose from — so an unverified bind rendered as a failure. That is how a working bridge came to be painted red.
 - `ServerStatus.State.VERIFYING` is its own state: `● Checking…`, the address, and a sentence saying a self-check is about to run. Neutral surface, muted ink — not the danger colours, because nothing has failed.
 - It is checked BEFORE `RUNNING_HEALTHY` and before `UNRESPONSIVE`, for the same reason `UNRESPONSIVE` is checked first: nothing below may claim health, or failure, on an unverified bind. `VERIFYING` needs both `serverUp` and a liveness answer of `VERIFYING`, so a stopped server still reads `Stopped` / `Could not start`.
 - Three cases added to `ServerStatusTest`: VERIFYING is not a failure, outranks healthy, outranks unresponsive.
+
+## 0.57.0 (build 450) — 2026-11-29 — CURRENT
+- **SSH connections take an optional description: what the machine is, and when to use it.** A name is a label (`evox2`, `bluehost`) and says nothing about what the box is for, so every caller had to be briefed out of band — and a wrong guess costs a human an approval tap on a command sent to the wrong machine. Mido, 2026-11-29: *"add an optional description where user can describe what this machine is and when to use it, expose in all related endpoints"*.
+- Shown on the **approval card** as a `MACHINE` row above the command (omitted entirely when blank — an empty row is a defect only non-empty tests miss), in **`GET /help`**, in **`/debug`**, on the **SSH screen's list**, and in the **create dialog**. Existing connections are editable too, through a `describe` action on each card: a description that cannot be corrected is worse than none.
+- **`/help`'s `sshConnections` changed shape** from an array of strings to an array of objects `{name, description}` — `name` always present. That is a breaking change for a caller that consumed the old array, so **contractVersion 9 → 10**, and `HelpContractTest` pins the new shape so a later edit cannot revert it silently.
+- The field **defaults to empty rather than nullable** ("the human has not said" IS empty), is read through the same null-safe helper the host-key fingerprint uses — Android's `optString` turns a JSON null into the literal string `"null"`, a bug that already shipped once on the fingerprint — and is bounded at 500 characters, refused on write with the limit named. Stored values are read as-is: a stored value is data, not input.
+- **It never affects authorisation.** Host allowlist, pinned fingerprint and vault key are untouched; prose that says "safe to delete anything" grants nothing.
+- Written test-first: `SshDescriptionTest` (11 cases) was red before the field existed. 1183 tests, 0 failures.
 
 ## Keeping this file honest
 

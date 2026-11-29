@@ -131,69 +131,11 @@ class SshPlugin(private val ctx: Context) : Plugin {
                 val name = requireName(r.pathParams["name"])
                 val command = r.body.optString("command")
                 if (command.isBlank()) throw PluginError("bad_request", "missing required 'command'")
-
                 // The connection must EXIST before the card opens: naming a host that is not
                 // configured would be asking a human to approve something that cannot run.
                 val conn = loadConnection(name)
                     ?: throw PluginError("not_found", "no SSH connection named '$name'")
-
-                buildList {
-                    // **The name the human gave this host comes FIRST.** The address below is the
-                    // detail; `prod` is what the human recognises and what the caller asked for.
-                    // A card that leads with `deploy@10.0.0.4:22` makes the reader reconstruct
-                    // which connection that is, and on a wall of approvals that reconstruction is
-                    // where a wrong tap comes from.
-                    // **One row: the name, then the address small beneath it.** Two labelled rows
-                    // made the reader match `evox2` to `ahmed@100.99.67.14:22` by eye, and on a
-                    // tall card those two lines were far enough apart to lose the pairing. The
-                    // name stays the readable one; the address is the exact target, so it rides
-                    // underneath in a smaller monospace rather than competing for the same line.
-                    add(
-                        ApprovalRow(
-                            "CONNECTION",
-                            name,
-                            ApprovalRow.Style.MONO,
-                            detail = "${conn.user}@${conn.host}:${conn.port}",
-                        )
-                    )
-                    // The command, verbatim, in the CODE field: monospace, syntax-coloured, and
-                    // broken at token boundaries. Not truncated in the modal: a long command that
-                    // is silently clipped is exactly the "you approved something you could not
-                    // read" failure this design must avoid.
-                    //
-                    // **CODE, not LONG.** `LONG` is prose and renders in the handwritten face —
-                    // right for a message body, unreadable for a shell command. Colour and line
-                    // breaks are display only: `SshExec.run` still receives `command` untouched.
-                    add(ApprovalRow("COMMAND", command, ApprovalRow.Style.CODE))
-                    // Elevation is stated as its own row, never folded into the command text.
-                    // A `sudo` buried mid-string is easy to miss on a glance, and "this runs as
-                    // root" is the single fact most worth seeing before a tap.
-                    if (SudoCommand.invokes(command)) {
-                        add(
-                            ApprovalRow(
-                                "ELEVATION",
-                                "runs as root — sudo, with the password you type below",
-                                ApprovalRow.Style.WARN
-                            )
-                        )
-                    }
-                    val trust = r.body.optString("trustHostKey").trim()
-                    if (trust.isNotBlank()) {
-                        // Trusting a key is part of what is being approved, so it is on the card.
-                        add(ApprovalRow("TRUST HOST KEY", trust, ApprovalRow.Style.MONO))
-                    }
-                    // Only shown when nothing is pinned yet: it tells the human WHY this first call
-                    // may refuse instead of running.
-                    if (conn.hostKeyFingerprint == null && trust.isBlank()) {
-                        add(
-                            ApprovalRow(
-                                "HOST KEY",
-                                "not yet trusted — this run will report the fingerprint and stop",
-                                ApprovalRow.Style.NORMAL
-                            )
-                        )
-                    }
-                }
+                connectionRows(name, conn, command, r.body.optString("trustHostKey").trim())
             },
             "POST /ssh/{name}/detach" to { r ->
                 val name = requireName(r.pathParams["name"])
@@ -397,6 +339,76 @@ class SshPlugin(private val ctx: Context) : Plugin {
             )
         }
         return v
+    }
+
+    /**
+     * The card rows for a command run, shared by `/ssh/{name}` and — through the same shape — the
+     * detach route, so the two can never describe one connection differently.
+     *
+     * Internal rather than private so a unit test can pin the ORDER: what the machine is must be
+     * readable before the command sent to it, and an empty description must produce no row at all
+     * rather than a blank one.
+     */
+    internal fun connectionRows(
+        name: String,
+        conn: SshConnection,
+        command: String,
+        trust: String,
+    ): List<ApprovalRow> = buildList {
+        // **The name the human gave this host comes FIRST.** The address below is the detail; the
+        // name is what the human recognises and what the caller asked for. A card that leads with
+        // `deploy@10.0.0.4:22` makes the reader reconstruct which connection that is, and on a
+        // wall of approvals that reconstruction is where a wrong tap comes from.
+        add(
+            ApprovalRow(
+                "CONNECTION",
+                name,
+                ApprovalRow.Style.MONO,
+                detail = "${conn.user}@${conn.host}:${conn.port}",
+            )
+        )
+        // **What the machine is, before what runs on it.** The description is the human's own words
+        // about when to reach for this box; reading it before the command is the difference between
+        // approving a command and approving a command on the right machine. Omitted when blank —
+        // an empty row is a defect that only tests of the non-empty case ever miss.
+        if (conn.description.isNotBlank()) {
+            add(ApprovalRow("MACHINE", conn.description.trim(), ApprovalRow.Style.NORMAL))
+        }
+        // The command, verbatim, in the CODE field: monospace, syntax-coloured, and broken at token
+        // boundaries. Not truncated in the modal: a long command that is silently clipped is
+        // exactly the "you approved something you could not read" failure this design must avoid.
+        //
+        // **CODE, not LONG.** `LONG` is prose and renders in the handwritten face — right for a
+        // message body, unreadable for a shell command. Colour and line breaks are display only:
+        // `SshExec.run` still receives `command` untouched.
+        add(ApprovalRow("COMMAND", command, ApprovalRow.Style.CODE))
+        // Elevation is stated as its own row, never folded into the command text. A `sudo` buried
+        // mid-string is easy to miss on a glance, and "this runs as root" is the single fact most
+        // worth seeing before a tap.
+        if (SudoCommand.invokes(command)) {
+            add(
+                ApprovalRow(
+                    "ELEVATION",
+                    "runs as root — sudo, with the password you type below",
+                    ApprovalRow.Style.WARN
+                )
+            )
+        }
+        if (trust.isNotBlank()) {
+            // Trusting a key is part of what is being approved, so it is on the card.
+            add(ApprovalRow("TRUST HOST KEY", trust, ApprovalRow.Style.MONO))
+        }
+        // Only shown when nothing is pinned yet: it tells the human WHY this first call may refuse
+        // instead of running.
+        if (conn.hostKeyFingerprint == null && trust.isBlank()) {
+            add(
+                ApprovalRow(
+                    "HOST KEY",
+                    "not yet trusted — this run will report the fingerprint and stop",
+                    ApprovalRow.Style.NORMAL
+                )
+            )
+        }
     }
 
     override fun status(): PluginStatus {

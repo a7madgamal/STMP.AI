@@ -140,6 +140,16 @@ class SshActivity : Activity() {
                     this, "${conn.user}@${conn.host}:${conn.port}", 13f, Theme.ON_SURFACE_VARIANT
                 )
             )
+            // **What the box is, above the mechanical facts.** An undescribed connection draws
+            // nothing here rather than a placeholder: "no description" is the absence of a fact, and
+            // printing the word would be one more line between the human and the address.
+            if (conn.description.isNotBlank()) {
+                card.addView(
+                    Theme.text(
+                        this, conn.description.trim(), Theme.TEXT_DETAIL_SP, Theme.ON_SURFACE,
+                    ).apply { setPadding(0, Theme.dp(this@SshActivity, 6), 0, 0) }
+                )
+            }
 
             // The key type is worth stating: it is the thing a server's authorized_keys cares
             // about, and an unexpected type is a clue something is wrong before a call fails.
@@ -203,11 +213,84 @@ class SshActivity : Activity() {
 
             val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             buttons.addView(small("copy public key") { copyPublicKey(label, conn) })
+            // Editing the description only: the key, host, port and user are a connection's
+            // IDENTITY and are pinned against in the vault, so changing them is delete-and-recreate,
+            // not an edit. A description that cannot be corrected, though, is worse than none.
+            buttons.addView(small("describe") { editDescription(label, vaultName, conn) })
             buttons.addView(small("delete") { confirmDelete(label, vaultName) })
             card.addView(buttons)
 
             listContainer.addView(card)
         }
+    }
+
+    /**
+     * Edit only the description of an existing connection.
+     *
+     * **Nothing else is editable here, deliberately.** Host, port, user and the private key are the
+     * connection's identity — the host key is pinned against the address, and the vault entry name is
+     * derived from user@host. Letting those change would mean a pin that vouches for one machine
+     * carrying over to another. Changing them stays delete-and-recreate.
+     */
+    private fun editDescription(label: String, vaultName: String, conn: SshConnection) {
+        if (!SecretVault.isUnlocked()) {
+            toast("vault locked — unlock the app first")
+            return
+        }
+        val errorLine = TextView(this).apply {
+            textSize = Theme.TEXT_CAPTION_SP
+            setTextColor(Theme.DANGER)
+            visibility = android.view.View.GONE
+            setPadding(0, Theme.dp(this@SshActivity, 8), 0, 0)
+        }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val field = labelledField(
+            box, "DESCRIPTION",
+            "What this machine is, and when a caller should use it. Shown on the approval card " +
+                "above the command and in GET /help beside the name. It changes nothing about what " +
+                "the connection may do. Up to ${SshConnection.MAX_DESCRIPTION} characters.",
+            example = "The house NUC. LAN-only jobs: backups, media, local deploys.",
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE,
+        ).apply { setText(conn.description) }
+        box.addView(errorLine)
+
+        // `refuse` is asked BEFORE the action runs and blocks it when true — that is the seam a
+        // validation failure needs, so a too-long description keeps the sheet and the typed text
+        // instead of closing on a no-op.
+        PaperDialog.show(
+            ctx = this,
+            title = "Describe $label",
+            body = box,
+            actions = listOf("save" to {}, "cancel" to {}),
+            style = { index -> if (index == 0) Theme.ButtonStyle.PRIMARY else Theme.ButtonStyle.NEUTRAL },
+            refuse = { label0 ->
+                if (!label0.equals("save", ignoreCase = true)) {
+                    false
+                } else {
+                    val text = field.text.toString().trim()
+                    if (text.length > SshConnection.MAX_DESCRIPTION) {
+                        errorLine.text = "The description is ${text.length} characters; the limit " +
+                            "is ${SshConnection.MAX_DESCRIPTION}."
+                        errorLine.visibility = android.view.View.VISIBLE
+                        field.requestFocus()
+                        true
+                    } else {
+                        try {
+                            val updated = conn.copy(description = text)
+                            updated.validate()
+                            SecretVault.put(this, vaultName, updated.toJson().toString())
+                            Debug.log("ssh: description for '$label' set (${text.length} chars)")
+                            render()
+                            false
+                        } catch (e: Exception) {
+                            errorLine.text = "Could not save: ${e.message}"
+                            errorLine.visibility = android.view.View.VISIBLE
+                            true
+                        }
+                    }
+                }
+            },
+        )
     }
 
     /**
@@ -315,6 +398,19 @@ class SshActivity : Activity() {
             example = "22",
             inputType = InputType.TYPE_CLASS_NUMBER,
         ).apply { setText("22") }
+        // **Optional, and last, because it is the only field nobody needs to create a working
+        // connection** — but it is the one that decides whether a CALLER picks the right machine.
+        // A name is a label; this is what the box is for.
+        val descriptionField = labelledField(
+            box, "DESCRIPTION (OPTIONAL)",
+            "What this machine is, and when a caller should use it. It appears on the approval card " +
+                "above the command, and in GET /help beside the connection name, so this is the " +
+                "place to say \"the house NUC — use it for anything that must run on the LAN\". " +
+                "It never affects what the connection is allowed to do. Up to " +
+                "${SshConnection.MAX_DESCRIPTION} characters.",
+            example = "The house NUC. LAN-only jobs: backups, media, local deploys.",
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE,
+        )
         box.addView(errorLine)
 
         // Save, returning "refused?" so the sheet stays open with every field still typed in.
@@ -324,6 +420,7 @@ class SshActivity : Activity() {
             val host = hostField.text.toString().trim()
             val user = userField.text.toString().trim()
             val port = portField.text.toString().trim().toIntOrNull() ?: 22
+            val description = descriptionField.text.toString().trim()
 
             fun refuse(message: String, focus: android.widget.EditText): Boolean {
                 errorLine.text = message
@@ -335,6 +432,13 @@ class SshActivity : Activity() {
 
             // The rule matches the one the screen uses elsewhere (49 chars here, 48 after the
             // leading character), so a name accepted in one place is accepted everywhere.
+            if (description.length > SshConnection.MAX_DESCRIPTION) {
+                return refuse(
+                    "The description is ${description.length} characters; the limit is " +
+                        "${SshConnection.MAX_DESCRIPTION}.",
+                    descriptionField,
+                )
+            }
             if (!name.matches(Regex("[a-z0-9][a-z0-9_-]{0,48}"))) {
                 return refuse(
                     "Name must be lowercase letters, digits, - or _ (1-49 chars). " +
@@ -359,7 +463,8 @@ class SshActivity : Activity() {
                     privateKey = key.privateKey,
                     // Nothing pinned yet: the first call reports the fingerprint and refuses, which
                     // is the confirmation step.
-                    hostKeyFingerprint = null
+                    hostKeyFingerprint = null,
+                    description = description,
                 )
                 SecretVault.put(
                     this, "ssh-$name", conn.toJson().toString(),

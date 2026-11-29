@@ -29,7 +29,35 @@ data class SshConnection(
      * silently reconnect.
      */
     val hostKeyFingerprint: String? = null,
+    /**
+     * What this machine is, and when a caller should use it. Optional; `""` means undescribed.
+     *
+     * **Why a description exists at all.** The name is a label (`evox2`, `bluehost`) and says
+     * nothing about what the box is for, so every caller had to be briefed out of band — and a
+     * wrong guess costs a human an approval tap on a command sent to the wrong machine.
+     *
+     * **Defaults to empty, not null.** Every connection stored before this field existed has no
+     * value to guess, and "the human has not said" IS the empty string. Nullability would be a
+     * second way to express it and a second branch in every reader.
+     *
+     * **It never affects authorisation.** The host allowlist, the pinned fingerprint and the vault
+     * key are untouched by it; prose that says "safe to delete anything" grants nothing.
+     */
+    val description: String = "",
 ) {
+
+    /**
+     * Refuse a description this build cannot store.
+     *
+     * A bound on WRITE only: a description renders on an approval modal, and an unbounded string
+     * would push the target rows off the screen. Anything already stored is read as-is — a stored
+     * value is data, not input.
+     */
+    fun validate() {
+        require(description.length <= MAX_DESCRIPTION) {
+            "the description is ${description.length} characters; the limit is $MAX_DESCRIPTION"
+        }
+    }
     /** The vault entry name. Names are constrained to `[a-z0-9_-]`, hence the prefix. */
     fun vaultName(): String = "ssh-$user@$host".lowercase().replace(Regex("[^a-z0-9_-]"), "-")
 
@@ -39,6 +67,9 @@ data class SshConnection(
         .put("user", user)
         .put("privateKey", privateKey)
         .put("hostKeyFingerprint", hostKeyFingerprint ?: JSONObject.NULL)
+        // Written only when set, so an undescribed connection's JSON stays byte-identical to what
+        // older builds wrote — nothing to migrate, nothing to diff.
+        .also { if (description.isNotBlank()) it.put("description", description.trim()) }
 
     companion object {
         /** Parse a stored value. Throws rather than defaulting a missing field into a guess. */
@@ -66,7 +97,11 @@ data class SshConnection(
             // old code behaved correctly. Hence `isNull` (identical on both) plus a literal-"null"
             // guard for any entry already affected.
             val fp = jsonStringOrNull(o, "hostKeyFingerprint")
-            return SshConnection(host, port, user, key, fp)
+            // Same null-safe reader as the fingerprint, for the same reason: Android's `optString`
+            // turns a JSON null into the literal string "null", which would show the word "null"
+            // as a machine's description.
+            val desc = jsonStringOrNull(o, "description").orEmpty()
+            return SshConnection(host, port, user, key, fp, desc)
         }
 
         /**
@@ -76,6 +111,9 @@ data class SshConnection(
          * text `"null"` (which is what Android's `optString` produces for a JSON null — see the
          * comment above for why that matters).
          */
+        /** How long a description may be, in characters. See [validate]. */
+        const val MAX_DESCRIPTION = 500
+
         private fun jsonStringOrNull(o: JSONObject, name: String): String? {
             if (!o.has(name) || o.isNull(name)) return null
             return o.optString(name).trim().takeUnless { it.isEmpty() || it == "null" }

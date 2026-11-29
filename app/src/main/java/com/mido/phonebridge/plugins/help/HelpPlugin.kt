@@ -153,7 +153,32 @@ class HelpPlugin(private val ctx: Context) : Plugin {
             // list that reads as a complete answer.
             emptyList()
         }
-        val ssh = JSONArray(sshNames)
+        // **Objects, not bare names.** A name is a label (`evox2`) and says nothing about what
+        // the machine is; a caller picking a connection had to be briefed out of band. `name` is
+        // always present, so a caller that only needs the name reads `name` and ignores the rest.
+        //
+        // This SHAPE CHANGE is why contractVersion moved 9 -> 10: a caller that consumed the old
+        // array of strings is now reading an array of objects, and that number is the only signal
+        // a cached understanding ever gets.
+        val ssh = JSONArray()
+        for (sshName in sshNames) {
+            val entry = JSONObject().put("name", sshName)
+            val conn = try {
+                com.mido.phonebridge.plugins.ssh.SshConnection.fromJson(
+                    SecretVault.get(ctx, "ssh-$sshName")
+                )
+            } catch (e: Exception) {
+                // Unreadable is not absent: say so, rather than silently omitting a connection the
+                // human believes exists.
+                null
+            }
+            if (conn == null) {
+                entry.put("error", "unreadable")
+            } else if (conn.description.isNotBlank()) {
+                entry.put("description", conn.description.trim())
+            }
+            ssh.put(entry)
+        }
 
         // JWT credentials are not plugins either (`jwt:<name>` IS one, but the useful half is the
         // config: what issuer a name signs as and which hosts it may reach). Without this a caller
@@ -695,6 +720,6 @@ class HelpPlugin(private val ctx: Context) : Plugin {
          * **Guarded by a test**, because a number nobody checks is a number that is wrong. The
          * suite pins the route set against this build; changing a route without bumping fails.
          */
-        const val CONTRACT_VERSION = 9
+        const val CONTRACT_VERSION = 10
     }
 }
