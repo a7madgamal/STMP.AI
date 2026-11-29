@@ -13,7 +13,7 @@ change from undoing it. Dates are on each heading; find a release's commit with
 `git log --oneline --grep "<version>"` — see the note below on why an entry cannot carry its own
 hash.
 
-Current build: **v0.55.4 (build 446)**.
+Current build: **v0.56.0 (build 447)**.
 
 ---
 
@@ -6028,11 +6028,18 @@ devDependencies. `node_modules/` is gitignored.
 - **The card now states the real verb.** The upload card's TARGET row said `POST <url>` regardless of `?method=`, so a PATCH would have been labelled POST — the same class of lie as `TARGET GET (no url)`, and the one fact that turns into a `405` after a multi-megabyte transfer. It renders the resolved verb, and a VERB row says "POST — creates or replaces" or "PATCH — attaches to an existing record".
 - `/help` already documented `method` on both upload routes (contractVersion 9); no route was added here, so the contract does not move.
 
-## 0.55.4 (build 446) — 2026-11-28 — CURRENT
+## 0.55.4 (build 446) — 2026-11-28
 - **A failed upload now says WHY, in the response and in logcat.** Two uploads of a 10.4 MB APK died part-way (4.6 MB, then 3.2 MB) and every available clue was discarded: `UploadRollback.failureMessage` threw the exception away and kept only a byte count, and the handler logged nothing. The response read "upload failed after 3248060 of 10423699 bytes — nothing was kept", which cannot distinguish a SAF write failure from a closed socket from an OOM — and by the time it was read, the phone's logcat had rotated past it (its buffer holds ~20 seconds).
 - The message now carries `ClassName: message`, plus the wrapped cause when there is one, truncated at 200 chars per part — a provider can put a whole document URI in `getMessage()` and nothing here needs it.
 - The handler logs its own lifecycle: `upload start` with the declared size and the REAL granted folder label, `upload ok` with elapsed time, `upload SHORT` saying the body stream ended early, and `upload FAILED` with the cause. A short read raises `incomplete_body` and a thrown write raises `upload_failed` — the two are now distinguishable from the log alone, which they were not.
 - New `UploadRollbackTest` (6 cases) pins the sentence in both boxes, the cause, the wrapped cause, and the truncation.
+
+## 0.56.0 (build 447) — 2026-11-29 — CURRENT
+- **The phone now rings a bell when an unattended request was refused for an unlock.** With the vault shut and nobody at the screen, `BridgeService` refuses before anything is drawn and the vault prompt is unreachable twice over: `VaultUnlockGate` runs ABOVE the attendance check, and a `BiometricPrompt` does not display over a locked keyguard. The human saw nothing and the only trace was a `403` in a response a scheduled caller forgot. Reported on device: *"even if the bridge is locked I expect to see the unlock dialog"*.
+- The bell is a notification, not a prompt: `STMP has a request waiting` plus the endpoint and caller, deduplicated to one per 30s, tapping it opens `VaultUnlockActivity`. **It approves nothing** — the request then walks its normal gate, where the human reads the real target. Silent when the vault is already open and only the mode stands in the way, and silent for a vault that can never open (ABSENT/ORPHANED/UNRECOVERABLE), because a bell that points at an impossible prompt trains the human to ignore bells.
+- **Fixed: the bridge could paint green having never accepted one connection.** `isVerifiedAlive()` returned `true` when no probe had run yet and was seeded `true` on a successful bind, so a service that bound and then lost its address kept claiming health. Found live: the phone showed green while its tailnet address answered `Connection refused`, with `tailscale status` reporting the device `active; direct` — the host was reachable and the socket was not.
+- `Liveness` is now a pure three-state machine — `VERIFYING` / `SERVING` / `NOT_ANSWERING` — where only `SERVING` paints green. A bind no longer declares success (binding is not accepting), and a rebind clears the last probe so the old address's verdict cannot vouch for the new one. Evidence older than three watchdog intervals is `NOT_ANSWERING`, because that means the watchdog itself stopped.
+- Both changes were written test-first: `AttendanceBellTest` (9 cases) and `BridgeLivenessTest` (9 cases) were run and their failures recorded before the implementations existed. 1168 tests, 0 failures.
 
 ## Keeping this file honest
 

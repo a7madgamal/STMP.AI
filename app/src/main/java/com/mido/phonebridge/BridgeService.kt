@@ -47,6 +47,8 @@ import com.mido.phonebridge.plugins.calendar.CalendarPlugin
 import com.mido.phonebridge.plugins.gmail.GmailPlugin
 import com.mido.phonebridge.plugins.notifications.NotificationsPlugin
 import com.mido.phonebridge.policy.GlobalMode
+import com.mido.phonebridge.policy.AttendanceBell
+import com.mido.phonebridge.policy.AttendanceBellNotifier
 import com.mido.phonebridge.policy.Mode
 import com.mido.phonebridge.policy.ModeResolution
 import com.mido.phonebridge.policy.ModeSource
@@ -180,6 +182,17 @@ class BridgeService : Service() {
         @Volatile
         var lastProbeAtMs = 0L
 
+        /**
+         * False when the last probe predates the most recent rebind.
+         *
+         * A success on the OLD address is not evidence about the new one — that is exactly how the
+         * phone showed green while its tailnet address answered `Connection refused`
+         * (2026-11-29). A rebind clears the last probe, so "no evidence yet" stays distinguishable
+         * from "verified".
+         */
+        @Volatile
+        var lastProbeAfterRebind = true
+
         /** How long a probe connect may take before it counts as dead. Local socket, so short. */
         const val PROBE_TIMEOUT_MS = 1_500
 
@@ -218,17 +231,21 @@ class BridgeService : Service() {
          * alternative — painting red for a probe that simply has not run yet — would make a
          * healthy bridge look broken right after a start.
          */
-        fun isVerifiedAlive(): Boolean {
-            if (!serverUp) return false
-            // No probe yet (just bound): trust the bind, since the watchdog has not had a
-            // chance to run. Anything older than the probe window is not evidence either way.
-            if (lastProbeAtMs == 0L) return true
-            val age = System.currentTimeMillis() - lastProbeAtMs
-            // Stale beyond a few intervals means the watchdog itself stopped — do not claim
-            // health on evidence that old.
-            if (age > WATCHDOG_INTERVAL_MS * 3) return false
-            return lastProbeOk
-        }
+        /**
+         * `true` only when a real connect succeeded recently. Prefer [liveness], which distinguishes
+         * "not verified yet" from "not answering".
+         */
+        fun isVerifiedAlive(): Boolean = liveness() == Liveness.State.SERVING
+
+        /** The three-state view the status surface should paint. */
+        fun liveness(): Liveness.State = Liveness.of(
+            serverUp = serverUp,
+            lastProbeAtMs = lastProbeAtMs.takeIf { it != 0L },
+            lastProbeOk = lastProbeOk,
+            nowMs = System.currentTimeMillis(),
+            intervalMs = WATCHDOG_INTERVAL_MS,
+            lastProbeAfterRebind = lastProbeAfterRebind,
+        )
 
         /**
          * Register one secret plugin at runtime, so a secret added in the CRUD screen
@@ -417,8 +434,10 @@ class BridgeService : Service() {
         stopWaiting()
         cancelStatusNotification()
         markRunning(true)
-        lastProbeOk = true
-        lastProbeAtMs = System.currentTimeMillis()
+        // A successful bind proves the socket object exists, not that a caller can reach it. The
+        // watchdog's first real connect is what turns this green.
+        lastProbeAtMs = 0L
+        lastProbeAfterRebind = false
         startWatchdog()
         warmModel()
         return START_STICKY
@@ -725,8 +744,10 @@ class BridgeService : Service() {
             s.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
             server = s
             lastError = ""
-            lastProbeOk = true
-            lastProbeAtMs = System.currentTimeMillis()
+            // **NOT `lastProbeOk = true`.** Binding is not accepting: the port may be bound to an
+            // address the callers no longer have. Green waits for the watchdog's real connect.
+            lastProbeAtMs = 0L
+            lastProbeAfterRebind = false
             cancelStatusNotification()
             markRunning(true)
             Debug.log("watchdog: rebound on $bind:$PORT")
@@ -1590,6 +1611,29 @@ class HttpServer(
                 )
                 draft.outcome(AuditOutcome.DENIED_UNATTENDED)
                 draft.error("denied")
+                // **Ring the bell when an unlock would have changed the answer.** Without this the
+                // human learned nothing: the refusal happens before anything is drawn, and the
+                // vault prompt is unreachable twice over (it runs above this check, and a
+                // BiometricPrompt will not display over a locked keyguard). Verified on device
+                // 2026-11-29 — "even if the bridge is locked I expect to see the unlock dialog".
+                //
+                // It approves nothing: tapping opens the unlock screen, then the request walks
+                // its normal gate.
+                runCatching {
+                    val vaultShut = resolved.route.needsVault && !SecretVault.isUnlocked()
+                    if (AttendanceBell.shouldRing(
+                            attended = false,
+                            needsVault = resolved.route.needsVault,
+                            vaultUnlocked = SecretVault.isUnlocked(),
+                            state = SecretVault.state(ctx),
+                            mode = mode,
+                        )
+                    ) {
+                        AttendanceBellNotifier.ring(ctx, "$method $path", callerLabelFor(remote))
+                    } else if (vaultShut) {
+                        Debug.log("gate: unattended + vault shut but no bell ($mode, ${SecretVault.state(ctx)})")
+                    }
+                }.onFailure { Debug.log("bell: decision failed: ${it.message}") }
                 val obj = err("denied", "gate unavailable: screen off or device locked")
                 draft.response(403, obj.toString())
                 return Dispatched(Response.Status.FORBIDDEN, obj)
