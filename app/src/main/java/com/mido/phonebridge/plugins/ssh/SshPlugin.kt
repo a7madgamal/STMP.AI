@@ -367,13 +367,14 @@ class SshPlugin(private val ctx: Context) : Plugin {
                 detail = "${conn.user}@${conn.host}:${conn.port}",
             )
         )
-        // **What the machine is, before what runs on it.** The description is the human's own words
-        // about when to reach for this box; reading it before the command is the difference between
-        // approving a command and approving a command on the right machine. Omitted when blank —
-        // an empty row is a defect that only tests of the non-empty case ever miss.
-        if (conn.description.isNotBlank()) {
-            add(ApprovalRow("MACHINE", conn.description.trim(), ApprovalRow.Style.NORMAL))
-        }
+        // **The description is deliberately NOT here.** It was added to this card first and removed
+        // on seeing it: the modal is read in two seconds while deciding about ONE command, and a
+        // paragraph about when to reach for the box is noise at that moment — the human already
+        // chose this machine. Mido, 2026-12-02: *"remove the description from the modal it's
+        // useless there, keep it for the apis listing ssh details because it's meant for agents"*.
+        //
+        // It still lives on the connection record, on the SSH screen's rows, and in `/help`, which
+        // is where it earns its keep: an AGENT picking a machine has no idea what `evox2` is.
         // The command, verbatim, in the CODE field: monospace, syntax-coloured, and broken at token
         // boundaries. Not truncated in the modal: a long command that is silently clipped is
         // exactly the "you approved something you could not read" failure this design must avoid.

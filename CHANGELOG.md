@@ -13,7 +13,7 @@ change from undoing it. Dates are on each heading; find a release's commit with
 `git log --oneline --grep "<version>"` — see the note below on why an entry cannot carry its own
 hash.
 
-Current build: **v0.58.2 (build 453)**.
+Current build: **v0.58.3 (build 454)**.
 
 ---
 
@@ -6075,10 +6075,15 @@ devDependencies. `node_modules/` is gitignored.
 - **`isDeviceLocked` replaces `isKeyguardLocked`.** The old call reports whether a keyguard EXISTS, and with no lock screen configured it can answer `true` on a phone the human is holding — reading as "locked" forever. `isDeviceLocked` is the lock-SCREEN state, which is the question being asked.
 - `Attendance` is now a data class carrying both facts, so `why()` cannot disagree with `attended`; a test caught exactly that (`why()` fell through to "device locked" for an attended phone) before this shipped.
 
-## 0.58.2 (build 453) — 2026-12-02 — CURRENT
+## 0.58.2 (build 453) — 2026-12-02
 - **Fixed: the OAuth screen still had the duplicate "Upload folder" section.** 0.58.0 removed it from the JWT screen and left it here, so one of the four screens kept the exact shape Mido complained about. Reported 2026-12-02: *"we started to organize the stupid duplication of having multiple lists"*.
 - **The guard that should have caught it was passing for the wrong reason.** `CredentialScreenShapeTest` counted `Theme.sectionHeader(` with a regex that also matched `Theme.sectionHeaderWithAction(` — so the three converted screens reported two headers each and the `<= 1` assertion never bit. It now counts bare `sectionHeader(` only and requires **zero**, which is the actual rule: a screen owns one list, everything else is a header control or a line of state.
 - A guard that cannot fail is not a guard. The test now fails if any credential screen grows a section heading again.
+
+## 0.58.3 (build 454) — 2026-12-02 — CURRENT
+- **The description is gone from the approval modal.** It shipped there in 0.57.0 and read as noise on first use: the modal is read in two seconds while deciding about ONE command, and the human already chose this machine. Mido, 2026-12-02: *"remove the description from the modal it's useless there, keep it for the apis listing ssh details because it's meant for agents"*.
+- It stays everywhere an AGENT needs it — `GET /help`'s `sshConnections[].description`, and the SSH screen's rows — because an agent picking a machine has no idea what `evox2` is, which is the problem the field exists for. The human approving a command does not have that problem.
+- The card still names the connection and the command; three cases in `SshDescriptionTest` now assert the description is ABSENT from the modal, so re-adding it accidentally fails a test.
 
 ## Keeping this file honest
 

@@ -35,8 +35,8 @@ class SshDescriptionTest {
      *
      * `SshPlugin.connectionRows` is an instance method on a plugin that needs a `Context` to exist,
      * so a pure unit test cannot reach it. The ROWS are pure, so this mirrors them: if the two ever
-     * drift, the MACHINE-order and blank-row cases here stop meaning anything — which is why the
-     * plugin calls the same shape and the plan says so.
+     * drift, the card cases here stop meaning anything — which is why the plugin calls the same
+     * shape and the plan says so.
      */
     private fun rows(
         name: String,
@@ -46,9 +46,6 @@ class SshDescriptionTest {
     ): List<com.mido.phonebridge.core.ApprovalRow> = buildList {
         add(com.mido.phonebridge.core.ApprovalRow("CONNECTION", name, com.mido.phonebridge.core.ApprovalRow.Style.MONO,
             detail = "${conn.user}@${conn.host}:${conn.port}"))
-        if (conn.description.isNotBlank()) {
-            add(com.mido.phonebridge.core.ApprovalRow("MACHINE", conn.description.trim(), com.mido.phonebridge.core.ApprovalRow.Style.NORMAL))
-        }
         add(com.mido.phonebridge.core.ApprovalRow("COMMAND", command, com.mido.phonebridge.core.ApprovalRow.Style.CODE))
         if (trust.isNotBlank()) {
             add(com.mido.phonebridge.core.ApprovalRow("TRUST HOST KEY", trust, com.mido.phonebridge.core.ApprovalRow.Style.MONO))
@@ -116,33 +113,35 @@ class SshDescriptionTest {
     // --- the card ---
 
     @Test
-    fun `the card shows MACHINE before the command`() {
+    fun `the card does NOT show the description`() {
+        // Removed by request, 2026-12-02: the modal is read in two seconds while deciding about one
+        // command, and a paragraph about when to reach for the box is noise there — the human
+        // already chose this machine. It stays on the record and in /help, where an AGENT needs it.
         val rows = rows(name = "evox2", conn = conn("The house NUC"), command = "hostname")
-        val labels = rows.map { it.label }
-        assertTrue(labels.contains("MACHINE"))
-        assertTrue(
-            "the description must be readable before the thing it qualifies: $labels",
-            labels.indexOf("MACHINE") < labels.indexOf("COMMAND"),
+        assertFalse(
+            "the description must not reach the approval modal: ${rows.map { it.label }}",
+            rows.any { it.value.contains("The house NUC") },
         )
     }
 
     @Test
-    fun `an undescribed connection gets no MACHINE row at all`() {
-        // An empty row is a defect that survives every test that only checks the non-empty case.
-        val rows = rows("evox2", conn(""), "hostname")
-        assertFalse(rows.map { it.label }.contains("MACHINE"))
+    fun `the card still names the connection and the command`() {
+        val rows = rows(name = "evox2", conn = conn("The house NUC"), command = "hostname")
+        val labels = rows.map { it.label }
+        assertTrue(labels.contains("CONNECTION"))
+        assertTrue(labels.contains("COMMAND"))
+        assertEquals(
+            "removing the description must not remove the target",
+            "hostname",
+            rows.first { it.label == "COMMAND" }.value,
+        )
     }
 
     @Test
-    fun `a blank description is also no row`() {
-        val rows = rows("evox2", conn("   "), "hostname")
-        assertFalse(rows.map { it.label }.contains("MACHINE"))
-    }
-
-    @Test
-    fun `the MACHINE row carries the description verbatim`() {
-        val rows = rows("evox2", conn("House NUC, LAN only"), "hostname")
-        val machine = rows.first { it.label == "MACHINE" }
-        assertEquals("House NUC, LAN only", machine.value)
+    fun `the description still survives the record`() {
+        // The field itself is untouched — only the modal stopped rendering it. `/help` and the SSH
+        // screen read this same value.
+        assertEquals("The house NUC", conn("The house NUC").description)
+        assertEquals("The house NUC", SshConnection.fromJson(conn("The house NUC").toJson().toString()).description)
     }
 }
