@@ -13,7 +13,7 @@ change from undoing it. Dates are on each heading; find a release's commit with
 `git log --oneline --grep "<version>"` — see the note below on why an entry cannot carry its own
 hash.
 
-Current build: **v0.58.1 (build 452)**.
+Current build: **v0.58.2 (build 453)**.
 
 ---
 
@@ -6069,11 +6069,16 @@ devDependencies. `node_modules/` is gitignored.
 - **Delete is separated everywhere.** SSH put `delete` in the same row as `copy public key` and `describe`; it now sits alone, the rule Secrets already used, because a destructive control one key away from a harmless one is where a mis-tap lands.
 - **`CredentialScreenShapeTest`** keeps it that way: a source scan asserting each screen declares one `listContainer`, attaches it once, has at most one section header, routes ADD through a single `addRow()`, and carries no full-width ADD button. Written first — it failed on three counts before this change. 1188 tests, 0 failures.
 
-## 0.58.1 (build 452) — 2026-11-29 — CURRENT
+## 0.58.1 (build 452) — 2026-11-29
 - **A refusal now names the door.** `403 denied — gate unavailable: screen off or device locked` was one sentence for a policy refusal, a vault-session refusal, and a genuinely dark phone, so a caller could do nothing with it — the exact ambiguity that made an investigation on 2026-11-29 stall with the vault open and the gate on automatic. The detail now says which is true: the attendance fact plus *mode is paranoid, which needs someone at the screen* / *vault session is closed* / *unattended work is not allowed by this rule*.
 - **Every gated request logs both facts**, one line: `gate: <plugin>/<verb> attendance=<attended|screen off|device locked|both> mode=<mode> vault=<open|shut> unattendedAllowed=<bool>`. Until now there was no record of what the phone believed about screen and lock at the moment it refused, which is why the cause had to be guessed.
 - **`isDeviceLocked` replaces `isKeyguardLocked`.** The old call reports whether a keyguard EXISTS, and with no lock screen configured it can answer `true` on a phone the human is holding — reading as "locked" forever. `isDeviceLocked` is the lock-SCREEN state, which is the question being asked.
 - `Attendance` is now a data class carrying both facts, so `why()` cannot disagree with `attended`; a test caught exactly that (`why()` fell through to "device locked" for an attended phone) before this shipped.
+
+## 0.58.2 (build 453) — 2026-12-02 — CURRENT
+- **Fixed: the OAuth screen still had the duplicate "Upload folder" section.** 0.58.0 removed it from the JWT screen and left it here, so one of the four screens kept the exact shape Mido complained about. Reported 2026-12-02: *"we started to organize the stupid duplication of having multiple lists"*.
+- **The guard that should have caught it was passing for the wrong reason.** `CredentialScreenShapeTest` counted `Theme.sectionHeader(` with a regex that also matched `Theme.sectionHeaderWithAction(` — so the three converted screens reported two headers each and the `<= 1` assertion never bit. It now counts bare `sectionHeader(` only and requires **zero**, which is the actual rule: a screen owns one list, everything else is a header control or a line of state.
+- A guard that cannot fail is not a guard. The test now fails if any credential screen grows a section heading again.
 
 ## Keeping this file honest
 

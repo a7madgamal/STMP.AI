@@ -115,7 +115,11 @@ class OauthActivity : Activity() {
             ).apply { setPadding(0, Theme.dp(this@OauthActivity, 6), 0, 0) }
         )
 
-        content.addView(Theme.sectionHeader(this, "Upload folder"))
+        // **NO "Upload folder" SECTION.** There is exactly one folder or none, so it is not a
+        // collection and must not get a heading of its own — that heading is what made this page
+        // read as two lists of credentials. It renders as one line of state under the list, the
+        // same way the JWT screen does it. Missed when 0.58.0 converted the others; caught by Mido,
+        // 2026-12-02: *"we started to organize the stupid duplication of having multiple lists"*.
         folderContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(folderContainer)
 

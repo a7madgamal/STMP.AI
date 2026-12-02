@@ -57,13 +57,16 @@ class CredentialScreenShapeTest {
         // duplicate Mido hit. A section header is fine — a second LIST is not.
         for (name in screens) {
             val src = source(name)
+            // **Only the BARE `sectionHeader(` counts.** The first version of this regex matched
+            // `sectionHeaderWithAction(` too, so a screen using the header control reported two
+            // headers and the test passed for the wrong reason — and OAuth's leftover "Upload
+            // folder" section slipped through. A guard that cannot fail is not a guard; this one
+            // now counts real sections and nothing else.
             val headers = Regex("Theme\\.sectionHeader\\(").findAll(src).count()
-            val containers = Regex("LinearLayout\\(\\)\\.apply \\{ orientation = LinearLayout\\.VERTICAL \\}")
-                .findAll(src).count()
             assertTrue(
-                "$name has $headers section headers and $containers column containers — a screen " +
-                    "should own one list, with everything else as a header control",
-                headers <= 1,
+                "$name has $headers bare section headers — a screen owns ONE list, and everything " +
+                    "else is a header control (sectionHeaderWithAction) or a line of state",
+                headers == 0,
             )
         }
     }
