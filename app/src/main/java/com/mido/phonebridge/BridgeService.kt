@@ -266,6 +266,20 @@ class BridgeService : Service() {
     }
 
     private var server: HttpServer? = null
+
+    /**
+     * True when the platform, not the human, ended this service.
+     *
+     * The pair matters because they resolve differently: a user stop is final and the app must not
+     * resurrect the bridge behind their back, while a system stop is exactly the case
+     * `START_STICKY` exists for. One boolean instead of inferring from the absence of a log line.
+     */
+    @Volatile
+    private var stoppedBySystem = false
+
+    /** True when a human switched the bridge off, so a restart must not fight them. */
+    @Volatile
+    private var stoppedByUser = false
     private var wakeLock: WifiManager.WifiLock? = null
 
     /** Drives the start-retry ladder. Main looper so a post from any thread lands in order. */
@@ -816,12 +830,22 @@ class BridgeService : Service() {
      * exactly the crash this override exists to prevent. We stop cleanly and record why.
      */
     override fun onTimeout(startId: Int, fgsType: Int) {
-        Debug.log("onTimeout: system requires stop (startId=$startId fgsType=$fgsType) — stopping")
+        // **A SYSTEM stop, not a user stop, and it says so with a stable token.** Android 15's
+        // time limit on a `specialUse` foreground service lands here. `START_STICKY` restarts a
+        // service the system destroyed but NOT one that stopped itself — so this must be
+        // distinguishable from "the user switched the bridge off", or the next start is a coin
+        // toss. Found on a new Honor phone, 2026-12-09, where the bridge only answered while the
+        // app was in the foreground.
+        stoppedBySystem = true
+        Debug.log("SYSTEM_STOP: onTimeout requires stop (startId=$startId fgsType=$fgsType) — stopping")
         stopSelf()
     }
 
     override fun onDestroy() {
-        Debug.log("service onDestroy")
+        Debug.log(
+            "service onDestroy (system=${stoppedBySystem}, user=${stoppedByUser})" +
+                if (stoppedBySystem && !stoppedByUser) " — platform stop, START_STICKY may restart" else ""
+        )
         // FIRST, before any cleanup: this is what tells an in-flight probe to abandon its result
         // instead of rescheduling itself into the service being torn down.
         destroyed = true

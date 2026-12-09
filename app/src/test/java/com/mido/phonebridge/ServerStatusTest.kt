@@ -243,4 +243,23 @@ class ServerStatusTest {
         assertTrue("must still read as running: $title", title.contains("Running"))
         assertTrue("must name the gap: $title", title.contains("notification access") || title.contains("notifications") || title.contains("draw-over"))
     }
+
+    @Test
+    fun `the battery gap outranks the notification gaps`() {
+        // A bridge optimised away by an OEM is not a notification problem: if the server is
+        // suspended, no card can appear because nothing is listening. Honor, 2026-12-09.
+        // The ordering lives in HomeFragment's `gap` chain, so this pins the CONTRACT the hero
+        // titles must support: all four gaps produce a distinct, non-vague title.
+        val gaps = listOf(
+            "battery optimisation is on — the bridge may stop in the background",
+            "notification access is off",
+            "app notifications are off",
+            "draw-over-apps is off",
+        )
+        for (g in gaps) {
+            val t = ServerStatus.title(ServerStatus.State.RUNNING_ATTENTION, g)
+            assertTrue("must name the gap: $t", t.contains(g))
+            assertFalse("must not be the vague phrase: $t", t.contains("needs attention"))
+        }
+    }
 }

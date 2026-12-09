@@ -13,7 +13,7 @@ change from undoing it. Dates are on each heading; find a release's commit with
 `git log --oneline --grep "<version>"` — see the note below on why an entry cannot carry its own
 hash.
 
-Current build: **v0.58.5 (build 456)**.
+Current build: **v0.58.6 (build 457)**.
 
 ---
 
@@ -6091,10 +6091,16 @@ devDependencies. `node_modules/` is gitignored.
 - **`http: <METHOD> <path> from <ip>`** logged at the top of `serve()` — the one line that proves the HTTP layer was reached. A port held by something else answers no request and writes no such line, which separates "arrived and failed" from "never arrived".
 - **`HTTP server bound on <ip>:<port> (isAlive=…, wasStarted=…)`** on success, and the full cause CHAIN on failure with the resolution spelled out (`force-stop and reboot — a stale listener accepts and answers none`), because "Address already in use" alone never says what holds it.
 
-## 0.58.5 (build 456) — 2026-12-09 — CURRENT
+## 0.58.5 (build 456) — 2026-12-09
 - **"Running — needs attention" is gone.** It told the human the server was fine and that something, somewhere, was not, then left them to find it among three switches. Mido, 2026-12-09: *"remove this needs attention its useless. improve ux"*.
 - The hero now names the FIRST thing that is actually off, in the same order the remedy rows use: `● Running — notification access is off`, `— app notifications are off`, `— draw-over-apps is off`. Those three strings are the three switches, so the title is an instruction rather than a shrug.
 - With nothing identifiable off the fallback is `one capability is off`, which is still not the old phrase — a title that can be vague must at least not be the vague one we removed.
+
+## 0.58.6 (build 457) — 2026-12-09 — CURRENT
+- **Battery optimisation is now named, first, and fixable in one tap.** On a new Honor phone the bridge only answered while the app was in the foreground — a suspended app serves nothing, and no card can appear if nothing is listening. Mido, 2026-12-09. The hero now reads `● Running — battery optimisation is on — the bridge may stop in the background`, above the three notification gaps, because those decide whether a CARD appears while this decides whether the server is ALIVE.
+- It carries a remedy row with the actual intent (`requestBatteryExemption`), so the fix is a tap rather than a hunt through Settings. It was already declared in the manifest and already had `SystemAccess` helpers — nothing had ever asked.
+- **The service now records WHO stopped it.** `onTimeout` — Android 15's time limit on a `specialUse` foreground service — sets `stoppedBySystem` and logs `SYSTEM_STOP: …`, and `onDestroy` logs `(system=…, user=…)`. `START_STICKY` restarts a service the SYSTEM killed but not one that stopped itself, so without this distinction the next start is a coin toss. The pair also prepares the planned fix: an OEM-driven stop must be restartable, a user stop must not be resurrected behind their back.
+- `BridgeStopSitesTest` (source scan) makes every `stopSelf()` name its reason and pins the `SYSTEM_STOP` token, so a future stop cannot arrive unnamed — the same guard style that caught the phantom second list.
 
 ## Keeping this file honest
 

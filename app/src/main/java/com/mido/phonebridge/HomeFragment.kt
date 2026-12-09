@@ -642,7 +642,14 @@ class HomeFragment : BridgeFragment(), BridgeControl {
         // **The first thing that is actually off, in the order the remedy rows use.** The hero used
         // to say "needs attention" and leave the human to find which of three switches it meant;
         // naming it is the whole difference between a warning and an instruction.
+        // **Battery optimisation comes FIRST when it is not exempted.** The three switches below it
+        // decide whether a CARD can appear; this one decides whether the server is ALIVE to receive
+        // anything at all. Reported 2026-12-09 on a Honor phone where the bridge only answered
+        // while the app was in the foreground: a bridge optimised away by an OEM is not a
+        // notification problem, and naming it after the others would bury the cause.
+        val batteryExempt = com.mido.phonebridge.ui.SystemAccess.batteryExempt(ctx)
         val gap = when {
+            !batteryExempt -> "battery optimisation is on — the bridge may stop in the background"
             !listenerOk -> "notification access is off"
             !notifOk -> "app notifications are off"
             !com.mido.phonebridge.ui.SystemAccess.overlayGranted(ctx) -> "draw-over-apps is off"
@@ -880,6 +887,14 @@ class HomeFragment : BridgeFragment(), BridgeControl {
                 startBridge()
                 render()
             }
+        }
+        if (!com.mido.phonebridge.ui.SystemAccess.batteryExempt(ctx)) {
+            add(
+                "Battery optimisation will stop the bridge",
+                "Android may suspend STMP when the screen is off or the app is closed, and then " +
+                    "nothing can reach the phone. Allow STMP to run without optimisation.",
+                Theme.WARNING,
+            ) { com.mido.phonebridge.ui.SystemAccess.requestBatteryExemption(ctx) }
         }
         if (state != ServerStatus.State.STOPPED && !listenerOk) {
             add("Notification access is off",
