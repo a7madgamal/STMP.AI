@@ -413,10 +413,19 @@ class BridgeService : Service() {
                 s.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
                 server = s
                 lastError = ""
+                Debug.log("HTTP server bound on ${bind}:$PORT (isAlive=${s.isAlive}, wasAlive=${s.wasStarted()})")
                 Debug.log("HTTP server bound on $bind:$PORT")
             } catch (e: Exception) {
                 lastError = "Could not bind port $PORT: ${e.message ?: e.javaClass.simpleName}".trim()
-                Debug.log("BIND FAILED: $lastError")
+                // The cause chain, because "Address already in use" on its own does not say WHAT
+                // holds it, and on Android a previous service instance is the usual answer.
+                var c: Throwable? = e
+                while (c != null) {
+                    Debug.log("BIND FAILED: ${c.javaClass.name}: ${c.message}")
+                    c = c.cause
+                }
+                Debug.log("BIND FAILED: resolve by force-stopping STMP and rebooting — a stale " +
+                    "listener on $PORT accepts connections and answers none")
                 // A port conflict is not a race: retrying it would only hide the reason. The
                 // retry budget exists for the tailnet address appearing, and nothing else.
                 postStatusNotification(BridgeStatusNotice.Kind.STOPPED, attempt = 0)
@@ -1083,7 +1092,20 @@ class BridgeService : Service() {
             Debug.log("interface enumeration failed: ${e.javaClass.simpleName}: ${e.message}")
             return null
         }
-        return com.mido.phonebridge.core.BindAddress.choose(candidates)
+        // **Every candidate, and the verdict on each.** "Bound but nothing answers" was
+        // undiagnosable because the log said which address WON and never what else existed —
+        // so a server sitting on a Wi-Fi LAN address looked identical to one on the tailnet
+        // (2026-12-09). One line per interface while the list is short, and the chosen one named.
+        for (c in candidates) {
+            Debug.log(
+                "iface: ${c.name} ${c.ip} " +
+                    (if (com.mido.phonebridge.core.BindAddress.isUsable(c)) "usable" else "skipped") +
+                    (if (com.mido.phonebridge.core.BindAddress.isTailnet(c.ip)) " tailnet" else "")
+            )
+        }
+        val chosen = com.mido.phonebridge.core.BindAddress.choose(candidates)
+        Debug.log("bind choice: ${chosen ?: "NONE — no reachable interface"}")
+        return chosen
     }
 
     private fun startForegroundCompat() {
@@ -1154,6 +1176,13 @@ class HttpServer(
         val startedAt = System.currentTimeMillis()
         val rawUri = session.uri
         val path = rawUri.substringBefore('?').trimEnd('/')
+        // **The one line that proves the HTTP layer was reached at all.** A caller dialling a
+        // port held by something else gets no answer and no log; with this, "arrived" and
+        // "never arrived" stop looking the same from outside.
+        Debug.log(
+            "http: ${session.method} $path from ${session.remoteIpAddress ?: "?"} " +
+                "(hdr len=${session.headers?.size ?: 0})"
+        )
         val method = session.method.name
         val remote = session.remoteIpAddress ?: "unknown"
         val query = session.parameters.mapValues { it.value.firstOrNull() ?: "" }

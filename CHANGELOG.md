@@ -13,7 +13,7 @@ change from undoing it. Dates are on each heading; find a release's commit with
 `git log --oneline --grep "<version>"` — see the note below on why an entry cannot carry its own
 hash.
 
-Current build: **v0.58.3 (build 454)**.
+Current build: **v0.58.4 (build 455)**.
 
 ---
 
@@ -6080,10 +6080,16 @@ devDependencies. `node_modules/` is gitignored.
 - **The guard that should have caught it was passing for the wrong reason.** `CredentialScreenShapeTest` counted `Theme.sectionHeader(` with a regex that also matched `Theme.sectionHeaderWithAction(` — so the three converted screens reported two headers each and the `<= 1` assertion never bit. It now counts bare `sectionHeader(` only and requires **zero**, which is the actual rule: a screen owns one list, everything else is a header control or a line of state.
 - A guard that cannot fail is not a guard. The test now fails if any credential screen grows a section heading again.
 
-## 0.58.3 (build 454) — 2026-12-02 — CURRENT
+## 0.58.3 (build 454) — 2026-12-02
 - **The description is gone from the approval modal.** It shipped there in 0.57.0 and read as noise on first use: the modal is read in two seconds while deciding about ONE command, and the human already chose this machine. Mido, 2026-12-02: *"remove the description from the modal it's useless there, keep it for the apis listing ssh details because it's meant for agents"*.
 - It stays everywhere an AGENT needs it — `GET /help`'s `sshConnections[].description`, and the SSH screen's rows — because an agent picking a machine has no idea what `evox2` is, which is the problem the field exists for. The human approving a command does not have that problem.
 - The card still names the connection and the command; three cases in `SshDescriptionTest` now assert the description is ABSENT from the modal, so re-adding it accidentally fails a test.
+
+## 0.58.4 (build 455) — 2026-12-09 — CURRENT
+- **The bridge now logs the three facts that made "bound but nothing answers" undiagnosable.** On a replaced phone the port accepted TCP while every request, including gate-exempt `/help`, returned zero bytes — and the app said it was fine. From outside that is indistinguishable from a firewall, a stale listener, a wrong bind address, or a dead worker, and none of them were visible.
+- **`iface:` lines for every network interface**, marked `usable` / `skipped` / `tailnet`, then `bind choice: <ip>` — so a server sitting on the Wi-Fi LAN address instead of the tailnet address is now a fact in the log rather than a guess. That was the leading suspect and there was no way to confirm it.
+- **`http: <METHOD> <path> from <ip>`** logged at the top of `serve()` — the one line that proves the HTTP layer was reached. A port held by something else answers no request and writes no such line, which separates "arrived and failed" from "never arrived".
+- **`HTTP server bound on <ip>:<port> (isAlive=…, wasStarted=…)`** on success, and the full cause CHAIN on failure with the resolution spelled out (`force-stop and reboot — a stale listener accepts and answers none`), because "Address already in use" alone never says what holds it.
 
 ## Keeping this file honest
 
