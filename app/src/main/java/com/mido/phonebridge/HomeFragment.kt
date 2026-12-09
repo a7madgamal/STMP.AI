@@ -955,9 +955,24 @@ class HomeFragment : BridgeFragment(), BridgeControl {
                 Theme.WARNING) { com.mido.phonebridge.ui.SystemAccess.requestBatteryExemption(ctx) }
         }
         if (!SecretVault.isUnlocked()) {
-            add("Secret vault is locked",
-                "Secret-backed requests will be refused until you unlock this session.",
-                Theme.WARNING) { VaultUnlock.ensureUnlocked(hostActivity, force = true) { render() } }
+            // **A dead vault is not a lock, and the row must not pretend it is.** When the wrap IV
+            // is missing or the Keystore key is gone, no fingerprint can ever open it — tapping
+            // would raise a prompt that cannot succeed, or (before 0.58.8) nothing at all. The row
+            // says which of the two it is and names the only remedy: a reset.
+            //
+            // Mido, 2026-12-09: *"the secret vault card does nothing on click"*.
+            val dead = SecretVault.state(ctx).let { com.mido.phonebridge.core.VaultState.isDead(it) }
+            if (dead) {
+                add(
+                    "Secret vault cannot be opened",
+                    "Its key is unrecoverable on this phone. Tap to reset it and re-add the secrets.",
+                    Theme.DANGER,
+                ) { VaultUnlock.ensureUnlocked(hostActivity, force = true) { render() } }
+            } else {
+                add("Secret vault is locked",
+                    "Secret-backed requests will be refused until you unlock this session.",
+                    Theme.WARNING) { VaultUnlock.ensureUnlocked(hostActivity, force = true) { render() } }
+            }
         }
         // **The app's own crash or freeze, on the screen that is always reachable.**
         //

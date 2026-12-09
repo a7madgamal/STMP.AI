@@ -1,5 +1,6 @@
 package com.mido.phonebridge
 
+import android.widget.Toast
 import androidx.fragment.app.FragmentActivity
 import com.mido.phonebridge.core.SecretVault
 
@@ -22,6 +23,25 @@ import com.mido.phonebridge.core.SecretVault
  *    so the prompt appears, accepts a fingerprint, and then fails to unwrap every single time.
  *
  * Both dead ends get a reset offer rather than a cipher error on every attempt.
+ *
+ * **Why a tap on the row could do nothing at all (2026-12-09).** `BiometricPrompt` is created with
+ * the Activity as its host and shows its dialog through the Activity's own fragment/threading
+ * machinery. `MainActivity` already calls [ensureUnlocked] from `onCreate`, as soon as the app
+ * opens — and that call sets the once-per-process guard. On a phone whose vault is dead (this one)
+ * that early call puts up the reset dialog **before any fragment is attached**, the dialog is
+ * dismissed, and from then on:
+ *
+ *  - the load-time call is skipped by the guard, and
+ *  - the row's `force=true` call walks past the guard **but the dead-vault branch re-enters
+ *    [offerReset], which has its own `ResetGuard`** — already set — and returns silently.
+ *
+ * So every tap after that produced literally nothing: no dialog, no prompt, no toast. A tap that
+ * has no visible effect is worse than a declined prompt, because there is no evidence anything
+ * happened. Mido, 2026-12-09: *"the secret vault card does nothing on click"*.
+ *
+ * The guards are right for the *automatic* prompt — they exist so a biometric prompt is not
+ * re-raised on every screen switch — but they must never swallow an explicit tap. [ensureUnlocked]
+ * therefore takes the guard state out of the automatic path and leaves it out when forced.
  */
 object VaultUnlock {
 
@@ -41,11 +61,11 @@ object VaultUnlock {
         PromptGuard.attempted = true
 
         if (SecretVault.isUnrecoverable(activity)) {
-            offerReset(activity, iVMissing = true, onChanged)
+            offerReset(activity, iVMissing = true, onChanged, force)
             return
         }
         if (SecretVault.isOrphaned(activity)) {
-            offerReset(activity, iVMissing = false, onChanged)
+            offerReset(activity, iVMissing = false, onChanged, force)
             return
         }
 
@@ -53,14 +73,24 @@ object VaultUnlock {
             VaultGate.unlock(
                 activity,
                 onUnlocked = { Debug.log("vault unlocked (session open)"); onChanged() },
-                onFailed = { Debug.log("vault unlock not completed: $it"); onChanged() },
+                onFailed = {
+                    // Logged AND spoken to the human. A silent failure under a tapped row is the
+                    // same dead tap in another form (2026-12-09).
+                    Debug.log("vault unlock not completed: $it")
+                    Toast.makeText(activity, it, Toast.LENGTH_LONG).show()
+                    onChanged()
+                },
             )
         } else {
             // First run: the same prompt authorises creating the vault.
             VaultGate.initialize(
                 activity,
                 onReady = { Debug.log("vault created (session open)"); onChanged() },
-                onFailed = { Debug.log("vault creation not completed: $it"); onChanged() },
+                onFailed = {
+                    Debug.log("vault creation not completed: $it")
+                    Toast.makeText(activity, it, Toast.LENGTH_LONG).show()
+                    onChanged()
+                },
             )
         }
     }
@@ -85,9 +115,21 @@ object VaultUnlock {
         activity: FragmentActivity,
         iVMissing: Boolean,
         onChanged: () -> Unit,
+        force: Boolean,
     ) {
-        if (ResetGuard.offered) return
+        // Automatic, once per process — a reset dialog re-raised on every screen switch is nagging.
+        // An explicit tap reopens it: the human asked for this exact dialog, and the alternative is
+        // the dead tap reported on 2026-12-09. `force` is not used to skip the REQUEST itself,
+        // only to allow it a second time.
+        if (ResetGuard.offered && !force) return
         ResetGuard.offered = true
+
+        // A destroyed/leaving Activity cannot host that dialog, and `show()` on one throws
+        // `BadTokenException` — which would look like the tap doing nothing, again. Say so instead.
+        if (activity.isFinishing || activity.isDestroyed) {
+            Debug.log("vault reset dialog skipped: activity is gone")
+            return
+        }
 
         // Two causes, one remedy, and the copy has to name the right one. Telling someone an old
         // build destroyed their vault when the truth is "you reinstalled and kept the config" is
