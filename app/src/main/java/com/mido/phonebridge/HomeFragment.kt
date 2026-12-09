@@ -965,7 +965,7 @@ class HomeFragment : BridgeFragment(), BridgeControl {
             if (dead) {
                 add(
                     "Secret vault cannot be opened",
-                    "Its key is unrecoverable on this phone. Tap to reset it and re-add the secrets.",
+                    "Its key can no longer be used on this phone. Tap to reset it and re-add the secrets.",
                     Theme.DANGER,
                 ) { VaultUnlock.ensureUnlocked(hostActivity, force = true) { render() } }
             } else {

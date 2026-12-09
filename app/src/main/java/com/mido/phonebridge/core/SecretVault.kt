@@ -116,7 +116,23 @@ object SecretVault {
         // Only meaningful when a vault exists; a Keystore read on first run is wasted work but
         // harmless, and short-circuiting here would put a second copy of the precedence rule in
         // this method. `VaultState.of` owns it.
-        return VaultState.of(wrappedExists = wrapped, ivExists = iv, keyExists = hasVaultKey())
+        // **Try the key, do not just find it.** An invalidated Keystore key is still listed by
+        // `containsAlias`, and every cipher against it throws — so presence alone reported a vault
+        // as healthy that could never be opened (Honor, 2026-12-09). The probe only runs when a
+        // vault exists, because a first run has nothing to unwrap and minting a key to check would
+        // create the very evidence being read.
+        //
+        // The probe is LOSSLESS: `ENCRYPT_MODE` against the existing key produces nothing stored
+        // and changes no state. It cannot tell a valid DK from an invalid one — that still takes a
+        // fingerprint — but it answers exactly the question this state is about: can VK be used at
+        // all?
+        val usable = if (wrapped && iv) vaultKeyUsable(ctx) else null
+        return VaultState.of(
+            wrappedExists = wrapped,
+            ivExists = iv,
+            keyExists = hasVaultKey(),
+            keyUsable = usable,
+        )
     }
 
     /** Does the Keystore hold the vault key? A READ — it never generates one. */
@@ -671,6 +687,22 @@ object SecretVault {
      * VK, created on first use. Auth-per-use (timeout 0) so the key is only usable
      * behind a live finger; StrongBox where the device has it, TEE otherwise.
      */
+    /**
+     * Can the existing vault key run a cipher at all?
+     *
+     * `null` when there is no key to judge. Deliberately a silent read: it logs the reason and
+     * answers `false`, and the caller turns that into [VaultState.INVALIDATED] so the UI offers a
+     * reset instead of a prompt that can never succeed.
+     */
+    private fun vaultKeyUsable(ctx: Context): Boolean = try {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, vaultKey(ctx))
+        true
+    } catch (e: Exception) {
+        Log.w(TAG, "vault key unusable: ${e.javaClass.simpleName}: ${e.message}")
+        false
+    }
+
     private fun vaultKey(ctx: Context): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getEntry(VK_ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }

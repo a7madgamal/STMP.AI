@@ -92,4 +92,47 @@ class VaultStateTest {
         }
         assertEquals(listOf(VaultState.State.UNLOCKABLE), attempts)
     }
+
+    @Test
+    fun `a key that exists but is invalidated is INVALIDATED, not UNLOCKABLE`() {
+        // Reported 2026-12-09: the phone said "couldn't prepare the vault — permanently
+        // invalidated" while VaultState called the vault healthy. `containsAlias` answers true for
+        // an invalidated key, so presence alone is not evidence the vault can open.
+        assertEquals(
+            VaultState.State.INVALIDATED,
+            VaultState.of(
+                wrappedExists = true,
+                ivExists = true,
+                keyExists = true,
+                keyUsable = false,
+            ),
+        )
+        assertTrue(VaultState.isDead(VaultState.State.INVALIDATED))
+    }
+
+    @Test
+    fun `an unchecked key keeps the ordinary path`() {
+        // keyUsable = null means "not probed" and must not make a healthy vault dead.
+        assertEquals(
+            VaultState.State.UNLOCKABLE,
+            VaultState.of(wrappedExists = true, ivExists = true, keyExists = true,
+                keyUsable = null),
+        )
+    }
+
+    @Test
+    fun `an unusable key is not reported for a vault that is already dead otherwise`() {
+        // Precedence: a missing IV or missing key must still win, so the message blames the cause
+        // that actually applies rather than a probe result.
+        assertEquals(
+            VaultState.State.UNRECOVERABLE,
+            VaultState.of(wrappedExists = true, ivExists = false, keyExists = true,
+                keyUsable = false),
+        )
+        assertEquals(
+            VaultState.State.ORPHANED,
+            VaultState.of(wrappedExists = true, ivExists = true, keyExists = false,
+                keyUsable = false),
+        )
+    }
 }

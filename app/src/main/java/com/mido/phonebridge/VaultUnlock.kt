@@ -61,11 +61,20 @@ object VaultUnlock {
         PromptGuard.attempted = true
 
         if (SecretVault.isUnrecoverable(activity)) {
-            offerReset(activity, iVMissing = true, onChanged, force)
+            offerReset(activity, Cause.MISSING_IV, onChanged, force)
             return
         }
         if (SecretVault.isOrphaned(activity)) {
-            offerReset(activity, iVMissing = false, onChanged, force)
+            offerReset(activity, Cause.ORPHANED, onChanged, force)
+            return
+        }
+        // **Present but unusable.** The Keystore keeps an invalidated key listed, so everything
+        // above called this vault healthy and went to `VaultGate.unlock`, whose `prepareUnlockCipher`
+        // threw `Key permanently invalidated` before a fingerprint was ever requested — the report
+        // on 2026-12-09. It is a dead end like the other two and gets the same reset offer, with its
+        // own honest copy.
+        if (SecretVault.state(activity) == com.mido.phonebridge.core.VaultState.State.INVALIDATED) {
+            offerReset(activity, Cause.INVALIDATED, onChanged, force)
             return
         }
 
@@ -111,9 +120,12 @@ object VaultUnlock {
         PromptGuard.attempted = false
     }
 
+    /** Why the vault is dead. Each cause gets its own true sentence; none blame the human. */
+    private enum class Cause { MISSING_IV, ORPHANED, INVALIDATED }
+
     private fun offerReset(
         activity: FragmentActivity,
-        iVMissing: Boolean,
+        cause: Cause,
         onChanged: () -> Unit,
         force: Boolean,
     ) {
@@ -134,7 +146,16 @@ object VaultUnlock {
         // Two causes, one remedy, and the copy has to name the right one. Telling someone an old
         // build destroyed their vault when the truth is "you reinstalled and kept the config" is
         // a lie that makes them distrust the app instead of understanding it.
-        val message = if (iVMissing) {
+        val message = if (cause == Cause.INVALIDATED) {
+            // The distinction matters: nothing was uninstalled and no old build wrote this. Android
+            // deleted the key's authorisation — a lock-screen credential change, a restore, or an
+            // OEM clean-up. Saying "unrecoverable" without saying why reads as corruption.
+            "Android can no longer use the key that protects this vault — it was invalidated when " +
+                "the phone's lock screen credential changed, or after a restore or system update.\n\n" +
+                "No fingerprint can reopen it. Resetting clears the dead vault so you can create a " +
+                "fresh one and re-add your secrets. Your gate rules, audit log and account are " +
+                "untouched."
+        } else if (cause == Cause.MISSING_IV) {
             "This vault was created by an earlier build that saved the key without the IV it " +
                 "needs to be reopened. The secrets inside it cannot be recovered — this is a bug " +
                 "in that build, not something you did.\n\n" +
@@ -153,7 +174,7 @@ object VaultUnlock {
             .setMessage(message)
             .setPositiveButton("reset vault") { _, _ ->
                 SecretVault.destroy(activity)
-                Debug.log("vault reset (${if (iVMissing) "0.14.x" else "orphaned keystore"})")
+                Debug.log("vault reset (${cause.name.lowercase()})")
                 PromptGuard.attempted = false
                 ResetGuard.offered = false
                 ensureUnlocked(activity, force = true, onChanged = onChanged)

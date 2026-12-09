@@ -13,7 +13,7 @@ change from undoing it. Dates are on each heading; find a release's commit with
 `git log --oneline --grep "<version>"` — see the note below on why an entry cannot carry its own
 hash.
 
-Current build: **v0.58.8 (build 459)**.
+Current build: **v0.58.9 (build 460)**.
 
 ---
 
@@ -6108,10 +6108,16 @@ devDependencies. `node_modules/` is gitignored.
 - **The listener repairs its own binding**: `onListenerDisconnected` calls `requestRebind`, so a dropped connection recovers without the human or a restart. Guarded, because the platform throws when the service is being destroyed rather than disconnected.
 - `ListenerAccessTest` pins the pair: granted+unbound is CONNECTING, never PERMISSION_OFF, and the two banners cannot collapse into one.
 
-## 0.58.8 (build 459) — 2026-12-09 — CURRENT
+## 0.58.8 (build 459) — 2026-12-09
 - **Fixed: the vault card did nothing on click.** Two guards, each correct alone, together swallowed every tap. `MainActivity.onCreate` calls `ensureUnlocked` before any fragment exists, which set the once-per-process prompt guard and raised the reset dialog for a dead vault; once that dialog was dismissed, the load-time call was skipped by the first guard and the row's `force=true` call passed it only to be stopped by the reset dialog's own guard. Result: no dialog, no prompt, no toast, no evidence anything happened. Mido, 2026-12-09: *"the secret vault card does nothing on click"*.
 - An explicit tap now always produces a visible outcome: the guards still suppress the *automatic* prompt, `force` reopens the reset dialog on demand, a dead/destroyed Activity is logged instead of throwing `BadTokenException`, and a failed biometric is shown to the human as a toast, not only written to the log.
 - **A dead vault is no longer called "locked".** When the wrap IV is missing or the Keystore key is gone, no fingerprint can ever open it, so the row now reads *"Secret vault cannot be opened — its key is unrecoverable on this phone. Tap to reset it and re-add the secrets."* in the danger colour. Calling that "locked" sent the human to a prompt that could never succeed.
+
+## 0.58.9 (build 460) — 2026-12-09 — CURRENT
+- **Fixed: "couldn't prepare the vault — Key permanently invalidated" with no way out.** The vault had three states and this is a fourth, so it fell through every one of them: the Keystore still *lists* an invalidated key, so `containsAlias` answered true and `VaultState` called the vault UNLOCKABLE; the app then offered an unlock whose cipher thrown before the fingerprint was ever requested, and the reset offer was only reachable from the two states it did know about. Reported 2026-12-09 on the Honor phone.
+- `VaultState.INVALIDATED` is decided by **trying the key, not finding it**: an encrypt-mode `Cipher.init` against the existing VK costs nothing, stores nothing, and is the only way to learn that Android has withdrawn the key's authorisation. "Presence is not usability" is now a fact the state machine knows.
+- It is a dead end like the other two, so it gets the reset offer — with its own copy: the key was invalidated by a lock-screen credential change, a restore or a system update, which is neither an old build's bug nor something the human did.
+- `keyUsable` is optional and defaults to unchecked, so the ordinary path is unchanged; precedence still gives a missing IV or a missing Keystore key the first word.
 
 ## Keeping this file honest
 

@@ -54,6 +54,25 @@ object VaultState {
          * uninstall — which is exactly what this release turns on.
          */
         ORPHANED,
+
+        /**
+         * Wrapped key, IV and the Keystore key are all present, but the key **can no longer be
+         * used** — `Key permanently invalidated`, or "the key is unusable for authentication".
+         *
+         * The Keystore reports presence happily for a key it has invalidated. Android does that
+         * whenever the lock-screen credential changes, on several OEMs on a reboot, and on a
+         * backup restore. `containsAlias` answers `true`, so a healthy-looking [UNLOCKABLE] was
+         * reported while `Cipher.init` threw on every attempt — which is what the Honor phone did
+         * on 2026-12-09: *"says couldn't prepare the vault permanently invalidated"*.
+         *
+         * Detected by TRYING the cipher, not by reading a flag, because there is no flag that
+         * says "invalidated". See `VaultState.of(..., keyUsable = ...)`.
+         *
+         * The secrets in this case are *probably* still recoverable — the wrapped DK blob is
+         * intact and a valid VK would unwrap it — but the old VK is gone for good, so the DK
+         * cannot be reached either. Same remedy as the other two dead ends: reset and re-add.
+         */
+        INVALIDATED,
     }
 
     /**
@@ -65,10 +84,27 @@ object VaultState {
      *   checked with `KeyStore.containsAlias`, never by calling `vaultKey()`, because that
      *   getter creates the key as a side effect and would erase the very evidence being read.
      */
-    fun of(wrappedExists: Boolean, ivExists: Boolean, keyExists: Boolean): State = when {
+    fun of(
+        wrappedExists: Boolean,
+        ivExists: Boolean,
+        keyExists: Boolean,
+        /**
+         * Whether the key can actually be used for a cipher. `null` means "not checked", and is
+         * treated as usable so the ordinary path is unchanged.
+         *
+         * **Presence is not usability.** The Keystore keeps an invalidated key listed by
+         * `containsAlias` while every `Cipher.init` against it throws `Key permanently
+         * invalidated`. Without this fourth fact the state said UNLOCKABLE, the app offered a
+         * prompt, and the cipher refused before the fingerprint was ever asked for — reported
+         * 2026-12-09 as *"couldn't prepare the vault permanently invalidated"* on a phone whose
+         * vault `state()` called healthy.
+         */
+        keyUsable: Boolean? = null,
+    ): State = when {
         !wrappedExists -> State.ABSENT
         !ivExists -> State.UNRECOVERABLE
         !keyExists -> State.ORPHANED
+        keyUsable == false -> State.INVALIDATED
         else -> State.UNLOCKABLE
     }
 
@@ -78,5 +114,5 @@ object VaultState {
      * the explanatory copy differs.
      */
     fun isDead(state: State): Boolean =
-        state == State.UNRECOVERABLE || state == State.ORPHANED
+        state == State.UNRECOVERABLE || state == State.ORPHANED || state == State.INVALIDATED
 }
