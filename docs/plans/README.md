@@ -25,6 +25,7 @@ They are kept because the "why" behind a rule is usually invisible in the code �
 | [SSH-DESCRIPTION-PLAN.md](SSH-DESCRIPTION-PLAN.md) | An optional `description` on each SSH connection — what the machine is and when to use it — exposed on cards, `/help`, `/debug` and the SSH screen, with contractVersion 10. |
 | [UNATTENDED-AND-LIVENESS-PLAN.md](UNATTENDED-AND-LIVENESS-PLAN.md) | Two defects from one symptom: no visible path for an unattended request that needs an unlock (a doorbell), and a green status that never proved a real connect. Tests first in both. |
 | [HERMES-STMP-KNOWLEDGE.md](HERMES-STMP-KNOWLEDGE.md) | What the Hermes plugin (`a7madgamal/hermes-stmp`) needs from STMP and why: the contract generated from `HelpContractTest`, the version floor, the failure table, and the release loop. Written when that topic closed. |
+| [SECRET-ADD-ROUTE-PLAN.md](SECRET-ADD-ROUTE-PLAN.md) | `POST /secrets/add`: a route that raises a prefilled add form and refuses to write. The value field is unrepresentable in the request, the human's SAVE is the only write, and a source-scan test fails the build if a write is ever added to the route. |
 | [UPLOAD-ROUTES-PLAN.md](UPLOAD-ROUTES-PLAN.md) | The upload approval card (one card per route, not per plugin), the multipart part-name whitelist, and the planned `/jwt/{name}/upload` that keeps a credential tied to its own allowlist. |
 
 ## Reading order
