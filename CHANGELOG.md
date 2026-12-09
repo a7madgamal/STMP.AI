@@ -13,7 +13,7 @@ change from undoing it. Dates are on each heading; find a release's commit with
 `git log --oneline --grep "<version>"` — see the note below on why an entry cannot carry its own
 hash.
 
-Current build: **v0.58.4 (build 455)**.
+Current build: **v0.58.5 (build 456)**.
 
 ---
 
@@ -6085,11 +6085,16 @@ devDependencies. `node_modules/` is gitignored.
 - It stays everywhere an AGENT needs it — `GET /help`'s `sshConnections[].description`, and the SSH screen's rows — because an agent picking a machine has no idea what `evox2` is, which is the problem the field exists for. The human approving a command does not have that problem.
 - The card still names the connection and the command; three cases in `SshDescriptionTest` now assert the description is ABSENT from the modal, so re-adding it accidentally fails a test.
 
-## 0.58.4 (build 455) — 2026-12-09 — CURRENT
+## 0.58.4 (build 455) — 2026-12-09
 - **The bridge now logs the three facts that made "bound but nothing answers" undiagnosable.** On a replaced phone the port accepted TCP while every request, including gate-exempt `/help`, returned zero bytes — and the app said it was fine. From outside that is indistinguishable from a firewall, a stale listener, a wrong bind address, or a dead worker, and none of them were visible.
 - **`iface:` lines for every network interface**, marked `usable` / `skipped` / `tailnet`, then `bind choice: <ip>` — so a server sitting on the Wi-Fi LAN address instead of the tailnet address is now a fact in the log rather than a guess. That was the leading suspect and there was no way to confirm it.
 - **`http: <METHOD> <path> from <ip>`** logged at the top of `serve()` — the one line that proves the HTTP layer was reached. A port held by something else answers no request and writes no such line, which separates "arrived and failed" from "never arrived".
 - **`HTTP server bound on <ip>:<port> (isAlive=…, wasStarted=…)`** on success, and the full cause CHAIN on failure with the resolution spelled out (`force-stop and reboot — a stale listener accepts and answers none`), because "Address already in use" alone never says what holds it.
+
+## 0.58.5 (build 456) — 2026-12-09 — CURRENT
+- **"Running — needs attention" is gone.** It told the human the server was fine and that something, somewhere, was not, then left them to find it among three switches. Mido, 2026-12-09: *"remove this needs attention its useless. improve ux"*.
+- The hero now names the FIRST thing that is actually off, in the same order the remedy rows use: `● Running — notification access is off`, `— app notifications are off`, `— draw-over-apps is off`. Those three strings are the three switches, so the title is an instruction rather than a shrug.
+- With nothing identifiable off the fallback is `one capability is off`, which is still not the old phrase — a title that can be vague must at least not be the vague one we removed.
 
 ## Keeping this file honest
 

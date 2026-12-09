@@ -2,6 +2,7 @@ package com.mido.phonebridge
 
 import com.mido.phonebridge.ui.ServerStatus
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -227,5 +228,19 @@ class ServerStatusTest {
             verifying = true,
         )
         assertEquals(ServerStatus.State.VERIFYING, state)
+    }
+
+    @Test
+    fun `RUNNING_ATTENTION names the gap instead of saying needs attention`() {
+        // "Running - needs attention" told the human the server was fine and something was wrong,
+        // with no way to tell WHAT. The row that says what is missing is already on the screen
+        // (notification access, notifications, draw-over-apps); the hero should name the first gap.
+        // WITH the gap it must name it; WITHOUT one it must still not fall back to the vague phrase.
+        val title = ServerStatus.title(ServerStatus.State.RUNNING_ATTENTION, "notification access is off")
+        val bare = ServerStatus.title(ServerStatus.State.RUNNING_ATTENTION)
+        assertFalse("the fallback must not be the vague phrase: $bare", bare.contains("needs attention"))
+        assertFalse("must not be the vague phrase: $title", title.contains("needs attention"))
+        assertTrue("must still read as running: $title", title.contains("Running"))
+        assertTrue("must name the gap: $title", title.contains("notification access") || title.contains("notifications") || title.contains("draw-over"))
     }
 }

@@ -639,6 +639,15 @@ class HomeFragment : BridgeFragment(), BridgeControl {
             notifOk = notifOk,
             lastError = BridgeService.lastError,
         )
+        // **The first thing that is actually off, in the order the remedy rows use.** The hero used
+        // to say "needs attention" and leave the human to find which of three switches it meant;
+        // naming it is the whole difference between a warning and an instruction.
+        val gap = when {
+            !listenerOk -> "notification access is off"
+            !notifOk -> "app notifications are off"
+            !com.mido.phonebridge.ui.SystemAccess.overlayGranted(ctx) -> "draw-over-apps is off"
+            else -> null
+        }
         renderRemedies(state, listenerOk, notifOk)
         renderPending(ApprovalGate.pendingSnapshots() +
             com.mido.phonebridge.notify.NotifyOverlay.pendingSnapshots())
@@ -677,7 +686,7 @@ class HomeFragment : BridgeFragment(), BridgeControl {
         heroTitle.text = if (pending) {
             ServerStatus.pendingTitle(starting = starting)
         } else {
-            ServerStatus.title(state)
+            ServerStatus.title(state, gap)
         }
         heroTitle.setTextColor(
             when (state) {

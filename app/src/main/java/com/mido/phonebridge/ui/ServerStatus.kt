@@ -100,11 +100,20 @@ object ServerStatus {
         else -> State.STOPPED
     }
 
-    /** The hero title for a state. */
-    fun title(state: State): String = when (state) {
+    /**
+     * The hero title for a state.
+     *
+     * `gap` is what is actually missing when the server is running but something is off. The old
+     * title was "Running — needs attention", which told the human the server was fine and that
+     * something, somewhere, was not — and left them to find it. The remedy rows already know which
+     * capability is missing, so the hero now names the first of them (Mido, 2026-12-09: *"remove
+     * this needs attention its useless"*).
+     */
+    fun title(state: State, gap: String? = null): String = when (state) {
         State.VERIFYING -> "● Checking…"
         State.RUNNING_HEALTHY -> "● Running"
-        State.RUNNING_ATTENTION -> "● Running — needs attention"
+        State.RUNNING_ATTENTION ->
+            "● Running — ${gap ?: "one capability is off"}"
         // Deliberately not "Running": that word is the lie this state replaces.
         // Names the check, so "Not answering" reads as the app's own probe failing rather than as
         // a report the phone cannot reach itself — and so the next question ("did the probe run?")
