@@ -13,7 +13,7 @@ change from undoing it. Dates are on each heading; find a release's commit with
 `git log --oneline --grep "<version>"` — see the note below on why an entry cannot carry its own
 hash.
 
-Current build: **v0.58.6 (build 457)**.
+Current build: **v0.58.7 (build 458)**.
 
 ---
 
@@ -6096,11 +6096,17 @@ devDependencies. `node_modules/` is gitignored.
 - The hero now names the FIRST thing that is actually off, in the same order the remedy rows use: `● Running — notification access is off`, `— app notifications are off`, `— draw-over-apps is off`. Those three strings are the three switches, so the title is an instruction rather than a shrug.
 - With nothing identifiable off the fallback is `one capability is off`, which is still not the old phrase — a title that can be vague must at least not be the vague one we removed.
 
-## 0.58.6 (build 457) — 2026-12-09 — CURRENT
+## 0.58.6 (build 457) — 2026-12-09
 - **Battery optimisation is now named, first, and fixable in one tap.** On a new Honor phone the bridge only answered while the app was in the foreground — a suspended app serves nothing, and no card can appear if nothing is listening. Mido, 2026-12-09. The hero now reads `● Running — battery optimisation is on — the bridge may stop in the background`, above the three notification gaps, because those decide whether a CARD appears while this decides whether the server is ALIVE.
 - It carries a remedy row with the actual intent (`requestBatteryExemption`), so the fix is a tap rather than a hunt through Settings. It was already declared in the manifest and already had `SystemAccess` helpers — nothing had ever asked.
 - **The service now records WHO stopped it.** `onTimeout` — Android 15's time limit on a `specialUse` foreground service — sets `stoppedBySystem` and logs `SYSTEM_STOP: …`, and `onDestroy` logs `(system=…, user=…)`. `START_STICKY` restarts a service the SYSTEM killed but not one that stopped itself, so without this distinction the next start is a coin toss. The pair also prepares the planned fix: an OEM-driven stop must be restartable, a user stop must not be resurrected behind their back.
 - `BridgeStopSitesTest` (source scan) makes every `stopSelf()` name its reason and pins the `SYSTEM_STOP` token, so a future stop cannot arrive unnamed — the same guard style that caught the phantom second list.
+
+## 0.58.7 (build 458) — 2026-12-09 — CURRENT
+- **Fixed: "Notification access is off" while Settings said Enabled.** The banner read `BridgeService.listenerRef != null` — a live service reference — and presented a null as a revoked permission. Android rebinds the listener constantly (boot, process kill, OEM sweeps) and every `onListenerDisconnected` nulls that reference, so the app kept sending the human to a settings screen that contradicted it. Mido, 2026-12-09: *"I keep losing the fucking notification access. it reports it now although it's already enabled"*.
+- The banner now asks the question it was claiming to answer: `ListenerAccess.accessGranted` reads the platform's enabled-listener list. A missing binding is its own state — *Reconnecting to notifications — access is granted; the listener is rebinding. No action needed* — in neutral ink, with no settings link, because there is nothing there to change.
+- **The listener repairs its own binding**: `onListenerDisconnected` calls `requestRebind`, so a dropped connection recovers without the human or a restart. Guarded, because the platform throws when the service is being destroyed rather than disconnected.
+- `ListenerAccessTest` pins the pair: granted+unbound is CONNECTING, never PERMISSION_OFF, and the two banners cannot collapse into one.
 
 ## Keeping this file honest
 

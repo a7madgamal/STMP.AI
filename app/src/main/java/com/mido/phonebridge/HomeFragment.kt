@@ -618,7 +618,16 @@ class HomeFragment : BridgeFragment(), BridgeControl {
         // exactly what made the switch stop flipping.
 
         // --- 1. HERO: one line that answers "is it working?" ---
-        val listenerOk = BridgeService.listenerRef != null
+        // **The PERMISSION, not the live service reference.** `listenerRef != null` was presented
+        // as "notification access is off", but it is only "bound this instant" — Android rebinds
+        // the listener constantly and every disconnect nulls it, so the banner kept claiming a
+        // permission was revoked while Settings said Enabled (Honor, 2026-12-09).
+        val listenerAccess = ListenerAccess.accessGranted(ctx)
+        val listenerBound = BridgeService.listenerRef != null
+        val listenerBanner = ListenerAccess.banner(listenerAccess, listenerBound)
+        // The hero's "needs attention" rail still keys on ACCESS: a transient unbind is the app's
+        // job to repair, not a warning for the human.
+        val listenerOk = listenerAccess
         val notifOk = hasNotifPermission()
         // A failed start is its own state, and it must be checked BEFORE the stopped state.
         // The precedence lives in `ServerStatus` (pure, unit-tested) rather than here: this
@@ -655,7 +664,7 @@ class HomeFragment : BridgeFragment(), BridgeControl {
             !com.mido.phonebridge.ui.SystemAccess.overlayGranted(ctx) -> "draw-over-apps is off"
             else -> null
         }
-        renderRemedies(state, listenerOk, notifOk)
+        renderRemedies(state, listenerOk, notifOk, listenerBanner)
         renderPending(ApprovalGate.pendingSnapshots() +
             com.mido.phonebridge.notify.NotifyOverlay.pendingSnapshots())
         renderRecent()
@@ -871,6 +880,7 @@ class HomeFragment : BridgeFragment(), BridgeControl {
         state: ServerStatus.State,
         listenerOk: Boolean,
         notifOk: Boolean,
+        listenerBanner: ListenerAccess.Banner?,
     ) {
         renderGetStarted()
         problemsHost.removeAllViews()
@@ -896,10 +906,20 @@ class HomeFragment : BridgeFragment(), BridgeControl {
                 Theme.WARNING,
             ) { com.mido.phonebridge.ui.SystemAccess.requestBatteryExemption(ctx) }
         }
-        if (state != ServerStatus.State.STOPPED && !listenerOk) {
-            add("Notification access is off",
+        when (listenerBanner) {
+            ListenerAccess.Banner.PERMISSION_OFF -> add(
+                "Notification access is off",
                 "Notification requests will fail; other capabilities can still run. Grant access.",
-                Theme.WARNING, ::openNotifAccessSettings)
+                Theme.WARNING, ::openNotifAccessSettings,
+            )
+            // Granted but not bound: say what is happening, in the neutral weight, and don't send
+            // the human anywhere — there is nothing on the settings screen to change.
+            ListenerAccess.Banner.CONNECTING -> add(
+                "Reconnecting to notifications",
+                "Access is granted; the listener is rebinding. No action needed.",
+                Theme.ON_SURFACE_VARIANT,
+            ) {}
+            null -> Unit
         }
         if (!notifOk) {
             add("App notifications are off",
