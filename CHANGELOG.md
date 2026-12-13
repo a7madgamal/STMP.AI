@@ -13,7 +13,7 @@ change from undoing it. Dates are on each heading; find a release's commit with
 `git log --oneline --grep "<version>"` — see the note below on why an entry cannot carry its own
 hash.
 
-Current build: **v0.58.9 (build 460)**.
+Current build: **v0.59.1 (build 462)**.
 
 ---
 
@@ -6113,11 +6113,26 @@ devDependencies. `node_modules/` is gitignored.
 - An explicit tap now always produces a visible outcome: the guards still suppress the *automatic* prompt, `force` reopens the reset dialog on demand, a dead/destroyed Activity is logged instead of throwing `BadTokenException`, and a failed biometric is shown to the human as a toast, not only written to the log.
 - **A dead vault is no longer called "locked".** When the wrap IV is missing or the Keystore key is gone, no fingerprint can ever open it, so the row now reads *"Secret vault cannot be opened — its key is unrecoverable on this phone. Tap to reset it and re-add the secrets."* in the danger colour. Calling that "locked" sent the human to a prompt that could never succeed.
 
-## 0.58.9 (build 460) — 2026-12-09 — CURRENT
+## 0.58.9 (build 460) — 2026-12-09
 - **Fixed: "couldn't prepare the vault — Key permanently invalidated" with no way out.** The vault had three states and this is a fourth, so it fell through every one of them: the Keystore still *lists* an invalidated key, so `containsAlias` answered true and `VaultState` called the vault UNLOCKABLE; the app then offered an unlock whose cipher thrown before the fingerprint was ever requested, and the reset offer was only reachable from the two states it did know about. Reported 2026-12-09 on the Honor phone.
 - `VaultState.INVALIDATED` is decided by **trying the key, not finding it**: an encrypt-mode `Cipher.init` against the existing VK costs nothing, stores nothing, and is the only way to learn that Android has withdrawn the key's authorisation. "Presence is not usability" is now a fact the state machine knows.
 - It is a dead end like the other two, so it gets the reset offer — with its own copy: the key was invalidated by a lock-screen credential change, a restore or a system update, which is neither an old build's bug nor something the human did.
 - `keyUsable` is optional and defaults to unchecked, so the ordinary path is unchanged; precedence still gives a missing IV or a missing Keystore key the first word.
+
+## 0.59.0 (build 461) — 2026-12-09
+- **New: `POST /secrets/add` — a route that offers a prefilled add form and refuses to write.** It takes the non-secret metadata only (`name`, `docs`, `key`, `hosts`), raises a card naming the caller and the allowed hosts, and on OPEN hands those four strings to the ordinary Secrets dialog with the **value field empty**. Saving stays a human tap in the form; the route holds no capability to store anything.
+- **The value cannot arrive.** There is no field for it: a body carrying `value`, `secret`, `token`, `apiKey`, `password`, `clientSecret` or their spellings is refused `value_not_accepted` rather than ignored, because a caller that sent a credential must be told it was not stored. Any other unknown field is `unknown_field` — an allowlist, so a future field cannot be smuggled in.
+- **Refusals are named, and none of them is silent.** `name_exists` (409, no card — the route only adds), `vault_dead` (409, naming the reset), `prompt_unreachable` (403, before enqueueing so it cannot decay into a timeout). Duplicate names never reach a card, because a card implying "approve to add" would be a lie when there is nothing to add.
+- The card says **"this widens where '<name>' may send the credential"** when the hosts are new, decided by a tested rule; a new secret has no boundary to widen, so the line stays absent there.
+- **The route is gated** (`WHITELIST`, WRITE, PARANOID): its one power is a human interrupt, and an exempt route could put a form on the screen at a moment of a caller's choosing.
+- `CONTRACT_VERSION` 10 → 11 with `POST /secrets/add` pinned; two new coded errors classified as `BAD_REQUEST` with meanings, so neither can answer 500.
+- Tests: `SecretAddRequestTest` (each credential-shaped field as its own case), `SecretAddTest` (the decision, and that a refusal is a `Refuse` and not merely a code), `SecretAddRouteSourceTest` (a source scan: the route contains no write and the prefill carries no value extra).
+
+## 0.59.1 (build 462) — 2026-12-09 — CURRENT
+- **Fixed: a route-offered form hid its own name.** The name field was disabled for any prefill (`isEnabled = existing == null && template == null`), so `POST /secrets/add` supplied the name as a silent default the human could neither see as an input nor correct — the opposite of "never silently change config". Mido, 2026-12-09: *"worked but a name wasn't suggested. make it required"*.
+- The offered name is now prefilled, **editable and focused**, so what will be saved is visible before it is saved. A template's name stays fixed, for the original reason: its docs and hosts were chosen for that one service, and renaming it would attach Todoist's hosts to a secret called something else.
+- An empty name no longer closes the dialog with a toast; it keeps the form open and says the name is required, so a typed value is not lost to a dismissal.
+- Confirmed live: `POST /secrets/add` for `todoist` raised the card, opened the form and stored the entry — `GET /secrets` now lists `todoist` with `api.todoist.com`. The route's value field was never filled.
 
 ## Keeping this file honest
 

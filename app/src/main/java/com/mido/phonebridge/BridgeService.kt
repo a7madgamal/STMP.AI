@@ -954,6 +954,14 @@ class BridgeService : Service() {
                 com.mido.phonebridge.plugins.secrets.SecretIndexPlugin(applicationContext)
             )
         }
+        // The ADD half: a route that offers a prefilled form and refuses to write one. Separate
+        // plugin from the index because the two have different verbs (READ vs WRITE) and must be
+        // policy-addressable apart — "reads only" has to silence the form, not the listing.
+        if (PluginRegistry.get("secrets-add") == null) {
+            PluginRegistry.register(
+                com.mido.phonebridge.plugins.secrets.SecretAddPlugin(applicationContext)
+            )
+        }
         // The JWT feature's two halves: the index (one plugin, serves every credential) and one
         // plugin per configured credential so policy keys on `jwt:<name>`.
         if (PluginRegistry.get("jwt") == null) {

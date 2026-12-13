@@ -40,8 +40,30 @@ import com.mido.phonebridge.ui.showSecure
  */
 class SecretsActivity : Activity() {
 
+    /**
+     * The route's handover: `POST /secrets/add` answers "open the form", and this Activity is where
+     * the form lives. The action and extras are the contract between that route and this screen.
+     *
+     * **None of these extras is a credential.** There is no value extra, and there never will be:
+     * `SecretAddRequest` cannot carry one, and the dialog leaves the value field empty for the
+     * human. Adding a value extra here would be the whole security property of the route undone in
+     * one line, so `SecretAddRouteSourceTest` also scans this file for a value extra.
+     */
+    companion object {
+        const val ACTION_ADD_PREFILLED = "com.mido.phonebridge.action.ADD_PREFILLED"
+        const val EXTRA_NAME = "prefill_name"
+        const val EXTRA_DOCS = "prefill_docs"
+        const val EXTRA_KEY_LINK = "prefill_key"
+        const val EXTRA_HOSTS = "prefill_hosts"
+        const val EXTRA_WIDENS = "prefill_widens"
+        const val EXTRA_CALLER = "prefill_caller"
+    }
+
     private lateinit var listContainer: LinearLayout
     private lateinit var header: TextView
+
+    /** Set while a prefill is in flight, so `onResume`'s repaint cannot race the dialog. */
+    private var prefillConsumed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -81,11 +103,75 @@ class SecretsActivity : Activity() {
         root.addView(scroll)
         setContentView(Theme.inset(root))
         render()
+        consumePrefill(intent)
     }
 
     override fun onResume() {
         super.onResume()
         render()
+    }
+
+    /**
+     * A second request while this screen is already open. `SINGLE_TOP` means `onNewIntent`, not a
+     * second Activity — without this the form would simply never appear the second time, which is
+     * the dead-tap class of bug this release is removing.
+     */
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumePrefill(intent)
+    }
+
+    /**
+     * Open the ordinary add dialog, prefilled with what the route offered — and nothing else.
+     *
+     * **Why the prefill is consumed here rather than passed straight to the dialog.** A rotation or
+     * a re-launch replays the Intent, and a dialog that reopens itself after the human already
+     * cancelled it is a dialog they cannot get rid of. The extras are stripped once, so a replayed
+     * Intent finds nothing to do.
+     *
+     * A locked vault is answered with the screen's own honest line rather than a dialog that could
+     * not save — the route already refused the dead states, but the vault can lock between the
+     * approval and the tap.
+     */
+    private fun consumePrefill(source: Intent?) {
+        if (prefillConsumed) return
+        if (source?.action != ACTION_ADD_PREFILLED) return
+        prefillConsumed = true
+
+        val name = source.getStringExtra(EXTRA_NAME)?.trim().orEmpty()
+        val docs = source.getStringExtra(EXTRA_DOCS).orEmpty()
+        val keyLink = source.getStringExtra(EXTRA_KEY_LINK).orEmpty()
+        val hosts = source.getStringExtra(EXTRA_HOSTS).orEmpty()
+        val widens = source.getBooleanExtra(EXTRA_WIDENS, false)
+
+        // Do not let a replay re-open the form.
+        source.action = null
+        source.removeExtra(EXTRA_NAME)
+        source.removeExtra(EXTRA_DOCS)
+        source.removeExtra(EXTRA_KEY_LINK)
+        source.removeExtra(EXTRA_HOSTS)
+        source.removeExtra(EXTRA_WIDENS)
+
+        if (name.isEmpty()) {
+            Debug.log("secrets/add prefill ignored: no name")
+            return
+        }
+        if (!SecretVault.isUnlocked()) {
+            // The route checked the DEAD states; this is the ordinary locked case, and the only
+            // honest answer is to say so. Opening the form would build a save button that fails.
+            toast("vault locked — unlock the app, then tap + Add")
+            Debug.log("secrets/add prefill refused: vault locked")
+            return
+        }
+        addSecretDialog(
+            existing = null,
+            template = null,
+            // A distinct shape so the dialog can say WHERE this came from. Without it the human
+            // sees a form that appeared on its own and cannot tell it apart from their own tap.
+            offeredBy = source.getStringExtra(EXTRA_CALLER),
+            prefill = Prefill(name, docs, keyLink, hosts, widens),
+        )
     }
 
     /**
@@ -419,12 +505,33 @@ class SecretsActivity : Activity() {
             .showSecure()
     }
 
-    private fun addSecretDialog(existing: String? = null, template: SecretTemplate? = null) {
+    /**
+     * What a route offered. Every field is non-secret by construction — there is no value here,
+     * and that absence is the point.
+     */
+    private class Prefill(
+        val name: String,
+        val docs: String,
+        val key: String,
+        val hosts: String,
+        val widens: Boolean,
+    )
+
+    private fun addSecretDialog(
+        existing: String? = null,
+        template: SecretTemplate? = null,
+        /**
+         * The caller that offered this form, when it came from `POST /secrets/add`. Null for every
+         * form the human opened themselves.
+         */
+        offeredBy: String? = null,
+        prefill: Prefill? = null,
+    ) {
         if (!SecretVault.isUnlocked()) {
             toast("vault locked — unlock the app first")
             return
         }
-        val existingLinks = when {
+        var existingLinks = when {
             // A template supplies the meta for a NEW secret. Editing an existing one always reads
             // what is stored — a template must never overwrite a host list someone already
             // narrowed, because that list is the security boundary.
@@ -437,6 +544,17 @@ class SecretsActivity : Activity() {
             }
             else -> SecretVault.SecretMeta()
         }
+        // A route's offer wins over the empty defaults, and never over stored metadata: a
+        // `prefill` only exists for a NEW name, which `SecretAdd.decide` has already checked.
+        if (prefill != null) {
+            existingLinks = SecretVault.SecretMeta(
+                prefill.docs,
+                prefill.key,
+                // The route's hosts arrive as the dialog field's own comma-separated shape, so the
+                // split rule is the one this screen already uses for saving.
+                parseHosts(prefill.hosts),
+            )
+        }
         val nameField = EditText(this).apply {
                 // Explicit colours: the platform default is white-on-cream here.
                 setTextColor(Theme.ON_SURFACE)
@@ -444,12 +562,19 @@ class SecretsActivity : Activity() {
                 highlightColor = Theme.ACCENT
             hint = "name (lowercase, e.g. todoist)"
             inputType = InputType.TYPE_CLASS_TEXT
-            // Editable only when CONFIRMING a name the human typed. A template name is fixed:
-            // the name is the plugin id, and the template's docs/hosts were chosen for that one
-            // service, so renaming it to something else would attach Todoist's hosts to a secret
-            // called "notion" and quietly mislabel the whole entry.
+            // Editable when CONFIRMING a name, or when a ROUTE offered this form.
+            //
+            // A template's name is fixed: it is the plugin id, and the template's docs/hosts were
+            // chosen for that one service, so renaming it to "notion" would attach Todoist's hosts
+            // to a secret called notion and quietly mislabel the whole entry.
+            //
+            // **A route's name must be shown AND editable.** It was disabled, which meant the
+            // offered name arrived as a silent default the human could neither confirm nor correct
+            // — the opposite of "never automatically or silently change config". Mido, 2026-12-09:
+            // *"a name wasn't suggested. make it required"*. It is prefilled and focused now, so the
+            // human sees exactly what will be saved before they save it.
             isEnabled = existing == null && template == null
-            setText(existing ?: template?.name ?: "")
+            setText(existing ?: template?.name ?: prefill?.name ?: "")
         }
         val valueField = EditText(this).apply {
                 // Explicit colours: the platform default is white-on-cream here.
@@ -505,17 +630,44 @@ class SecretsActivity : Activity() {
             addView(keyField)
             addView(hostsField)
         }
+        // A needed-but-empty field must be the one the keyboard is pointed at, or "required" is a
+        // rule the human discovers by failing. The value field is still empty and untouched.
+        if (prefill != null) nameField.requestFocus()
+        // **The form says where it came from.** A prefilled dialog that appears without a source
+        // line is indistinguishable from the human's own `+`, and the one thing they need to know
+        // here is that a CALLER filled it in — and, when true, that it puts a credential on hosts
+        // they did not choose.
+        if (prefill != null) {
+            box.addView(
+                Theme.text(
+                    this,
+                    (offeredBy?.let { "offered by $it" } ?: "offered by a caller") +
+                        if (prefill.widens) {
+                            "\n" + com.mido.phonebridge.core.SecretAdd.wideningSentence(prefill.name)
+                        } else "",
+                    Theme.TEXT_DETAIL_SP,
+                    if (prefill.widens) Theme.WARNING else Theme.ON_SURFACE_VARIANT,
+                )
+            )
+        }
         AlertDialog.Builder(this)
             .setTitle(
                 when {
                     existing != null -> "Replace '$existing'"
                     template != null -> "Add ${template.displayName}"
+                    prefill != null -> "Add ${prefill.name}"
                     else -> "Add secret"
                 }
             )
             .setView(box)
             .setPositiveButton("save") { _, _ ->
                 val n = (existing ?: template?.name ?: nameField.text.toString()).trim()
+                if (n.isEmpty()) {
+                    // The dialog does not dismiss on an empty name: a closed dialog plus a toast is
+                    // how a form "just disappears" and the typed value is lost.
+                    toast("give it a name first — the name is the plugin id")
+                    return@setPositiveButton
+                }
                 val v = valueField.text.toString()
                 try {
                     SecretVault.put(

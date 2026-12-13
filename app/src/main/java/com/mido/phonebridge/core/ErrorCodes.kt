@@ -56,6 +56,12 @@ object ErrorCodes {
     private val MAP: Map<String, Int> = mapOf(
         // --- caller's fault: bad input, unknown target, nothing to approve ---
         "bad_request" to BAD_REQUEST,
+        // A credential in the body of a route that must never carry one. The caller's fault, and
+        // specifically NOT a silent success: telling it "not stored" is the whole point.
+        "value_not_accepted" to BAD_REQUEST,
+        // A body field this route does not know. Allowlist, not denylist — an unknown field would
+        // otherwise be dropped and read by the caller as used.
+        "unknown_field" to BAD_REQUEST,
         "bad_count" to BAD_REQUEST,
         "bad_package" to BAD_REQUEST,
         "bad_time_min" to BAD_REQUEST,
@@ -352,6 +358,12 @@ object ErrorCodes {
     private val MEANINGS: Map<String, String> = mapOf(
         // --- caller's fault ---
         "bad_request" to "Required input is missing or malformed; nothing ran.",
+        // The caller sent a credential to a route that has no place for one. It was NOT stored, and
+        // saying so is the point: a silent ignore would be read as success.
+        "value_not_accepted" to "The secret value is typed on the phone and never sent to the " +
+            "bridge; nothing was stored.",
+        // An allowlist refusal. The caller's repair is to send only the accepted fields.
+        "unknown_field" to "A body field this route does not accept; nothing ran.",
         "bad_count" to "`count` was negative or not an integer.",
         "bad_package" to "`package` was present but empty.",
         "bad_time_min" to "`timeMin` is missing, malformed, or not a real instant.",
