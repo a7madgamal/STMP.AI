@@ -258,9 +258,20 @@ object ApprovalGate {
         plugin: String,
         verb: Verb,
         resolvedMode: Mode,
-        needsPassword: Boolean
+        needsPassword: Boolean,
+        /**
+         * The route demands a live finger on every approval.
+         *
+         * **Then no exception may be offered, and the reason is the same as [needsPassword]'s.**
+         * An exception tap writes a rule that makes this `plugin × verb` DONT_DISTURB from then on —
+         * so one tap here would let a FUTURE card for the same route be approved without a finger,
+         * silently undoing the floor on the exact route that asked for it. The tap carries no scan,
+         * so offering it would be a way around the requirement with a friendlier label.
+         */
+        requiresBiometric: Boolean = false
     ): ExceptionOffer? {
         if (needsPassword) return null
+        if (requiresBiometric) return null
         if (globalMode != GlobalMode.WHITELIST) return null
         val exceptionMode = exceptionModeFor(resolvedMode)
         return ExceptionOffer(
@@ -1130,6 +1141,19 @@ object ApprovalGate {
     }
 
     /** Whether the app may post full-screen intents (Android 14+). */
+    /**
+     * Can this phone present an approval card at all?
+     *
+     * **One definition, used by the gate and by any route that needs to know before enqueueing.**
+     * `POST /ssh/add` asks this to refuse with `prompt_unreachable` instead of spending a
+     * fingerprint on a card that could never be drawn — and asking the same function the gate asks
+     * is what stops the route's answer from disagreeing with what the modal actually does.
+     */
+    fun canPresentPrompt(ctx: Context): Boolean = PromptSurface.of(
+        fullScreenIntent = canUseFullScreenIntent(ctx),
+        overlayGranted = com.mido.phonebridge.ui.SystemAccess.overlayGranted(ctx),
+    ) != null
+
     fun canUseFullScreenIntent(ctx: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return true    // not a thing before 34
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

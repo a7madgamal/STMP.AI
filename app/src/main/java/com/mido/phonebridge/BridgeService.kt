@@ -903,6 +903,12 @@ class BridgeService : Service() {
         }
         if (PluginRegistry.get("ssh") == null) {
             PluginRegistry.register(com.mido.phonebridge.plugins.ssh.SshPlugin(applicationContext))
+            // The ADD half: a route that offers a prefilled form and creates nothing. Its own
+            // plugin because it carries `requiresBiometric` and a PARANOID floor that the exec
+            // routes must not inherit — and because a policy can silence one without the other.
+            PluginRegistry.register(
+                com.mido.phonebridge.plugins.ssh.SshAddPlugin(applicationContext)
+            )
         }
         if (PluginRegistry.get("drive") == null) {
             PluginRegistry.register(com.mido.phonebridge.plugins.drive.DrivePlugin(applicationContext))
@@ -1903,10 +1909,19 @@ class HttpServer(
                                 // Keystore and `lockOnLoad` still unlocks it at app start, so a locked
                                 // vault answers `secret_locked` exactly as it already does under
                                 // NOTIFY, which never touched biometrics either.
-                                requiresBiometric = mode == Mode.PARANOID && policy.fingerprintForModals,
+                                // **An ABSOLUTE floor.** A route that says it needs a finger gets
+                                // one regardless of the global preference, a rule, or the mode
+                                // that was resolved. `||` rather than a mode check on purpose: this
+                                // is a fact about the ROUTE, not about how the policy was worded.
+                                requiresBiometric = com.mido.phonebridge.core.BiometricFloor.requiredFor(
+                                    resolved.route, mode, policy.fingerprintForModals
+                                ),
                                 rows = rows,
                                 exceptionOffer = ApprovalGate.exceptionOfferFor(
-                                    globalMode, resolved.plugin.id, verb, mode, needsPassword
+                                    globalMode, resolved.plugin.id, verb, mode, needsPassword,
+                                    // A route that demands a finger must not offer a tap that
+                                    // relaxes it for every future call.
+                                    requiresBiometric = resolved.route.requiresBiometric,
                                 ),
                                 // The gate needs this to render the field and to refuse a
                                 // resolve that arrives without one.

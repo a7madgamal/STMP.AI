@@ -1,5 +1,6 @@
 package com.mido.phonebridge
 
+import android.content.Context
 import android.util.Log
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -41,11 +42,23 @@ object Fingerprint {
         data class Unusable(val reason: String) : Status
     }
 
+    /**
+     * The same capability answer, from a plain `Context`.
+     *
+     * **Why a second entry point.** `status(activity)` takes a `FragmentActivity` because the
+     * screens that call it have one. The dispatcher does not: `POST /ssh/add` must know — before it
+     * raises a card — whether a finger could ever be collected, and it runs inside the Service.
+     * The rule is identical and lives here once; the Activity overload delegates to it, so the two
+     * cannot disagree about a phone.
+     */
+    fun status(ctx: Context): Status = statusFrom(BiometricManager.from(ctx))
+
     /** Read the current capability. Cheap enough to call from `render()`. */
-    fun status(activity: FragmentActivity): Status {
+    fun status(activity: FragmentActivity): Status = statusFrom(BiometricManager.from(activity))
+
+    private fun statusFrom(bm: BiometricManager): Status {
         val can = try {
-            BiometricManager.from(activity)
-                .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+            bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
         } catch (e: Exception) {
             // A missing biometric provider throws on some OEM builds rather than returning a code.
             Log.w(TAG, "canAuthenticate threw: ${e.message}")
@@ -55,7 +68,10 @@ object Fingerprint {
             )
         }
 
-        return when (can) {
+        return statusFor(can)
+    }
+
+    private fun statusFor(can: Int): Status = when (can) {
             BiometricManager.BIOMETRIC_SUCCESS -> Status.Usable
 
             BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> Status.Unusable(
@@ -84,7 +100,6 @@ object Fingerprint {
                     "approve on a plain tap."
             )
         }
-    }
 
     /**
      * Ask for the fingerprint, and only run [onConfirmed] when one was actually read.

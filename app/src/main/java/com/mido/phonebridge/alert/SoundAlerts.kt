@@ -8,6 +8,7 @@ import android.media.ToneGenerator
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
+import java.util.concurrent.TimeUnit
 import com.mido.phonebridge.policy.isAttended
 
 /**
@@ -51,6 +52,14 @@ object SoundAlerts {
      */
     private const val NOTIFY_TONE_VOLUME = 18
 
+    /**
+     * How long to wait for a sample to decode before calling it unavailable.
+     *
+     * 900 ms: shorter than the gate's own 1 s arming delay, so a wait is invisible next to the
+     * modal it accompanies, and long enough for a cold `SoundPool` to decode a 1 s ogg.
+     */
+    private const val LOAD_WAIT_MS = 900L
+
     /** Thrown when the stamp sample cannot be decoded or played. Never swallowed. */
     class SoundUnavailable(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
 
@@ -60,6 +69,15 @@ object SoundAlerts {
 
     private var creaseSoundId = 0
     @Volatile private var creaseLoaded = false
+
+    /**
+     * Set by the `SoundPool` load callback, waited on by [awaitLoaded].
+     *
+     * A `CountDownLatch` rather than polling the flag: the callback runs on a `SoundPool` thread,
+     * and "sleep until it might be true" is how a race becomes a rare bug that only appears on a
+     * cold start — which is precisely the bug this replaces.
+     */
+    private val creaseLatch = java.util.concurrent.CountDownLatch(1)
 
     /**
      * Play the paper-creasing sound as the modal ARRIVES.
@@ -72,8 +90,14 @@ object SoundAlerts {
      */
     fun modalAppear(ctx: Context) {
         ensureSamplesLoaded(ctx)
-        if (!creaseLoaded) throw SoundUnavailable("crease sample not decoded yet")
-        val played = stampPool?.play(creaseSoundId, 0.7f * GAIN, 0.7f * GAIN, 1, 0, 1.0f) ?: 0
+        // Wait for the decode instead of playing over it. Playing an undecoded id is not a silent
+        // failure — it emits garbage, heard as a buzz (reported 2026-12-13).
+        awaitLoaded({ creaseLoaded }, "crease")
+        // **Per-sample headroom, computed from the sample's measured peak** rather than a hand
+        // picked 0.35. The crease is a transient; at the old gain with a second transient in the
+        // same pool it clipped, and clipping on a transient is the crackle that read as a buzzer.
+        val gain = SoundLevel.gainFor(SoundLevel.CREASE_PEAK_DB, SoundLevel.STREAMS)
+        val played = stampPool?.play(creaseSoundId, gain, gain, 1, 0, 1.0f) ?: 0
         if (played == 0) throw SoundUnavailable("SoundPool refused to play the crease sample")
     }
 
@@ -96,7 +120,11 @@ object SoundAlerts {
         if (stampLoaded && creaseLoaded) return true
         val pool = stampPool ?: try {
             SoundPool.Builder()
-                .setMaxStreams(2)
+                // **Four, not two.** The arrival crease and the decision stamp are different
+                // events a fast human can produce within a second; with two slots the second
+                // stole the first's stream and the cut sounded like a glitch — reported as
+                // "corrupt like a broken buzzer signal" (2026-12-13). See SoundLevel.STREAMS.
+                .setMaxStreams(SoundLevel.STREAMS)
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
@@ -123,6 +151,9 @@ object SoundAlerts {
                 stampSoundId -> stampLoaded = true
                 creaseSoundId -> creaseLoaded = true
             }
+            // **Wake a waiter.** See `awaitLoaded`: playing before the decode completes is what
+            // produced the buzz, so the wait is on a latch rather than a volatile flag.
+            creaseLatch.countDown()
         }
         stampSoundId = pool.load(ctx, com.mido.phonebridge.R.raw.stamp, 1)
         if (stampSoundId == 0) {
@@ -130,9 +161,35 @@ object SoundAlerts {
         }
         creaseSoundId = pool.load(ctx, com.mido.phonebridge.R.raw.crease, 1)
         if (creaseSoundId == 0) {
-            throw SoundUnavailable("SoundPool refused to load res/raw/crease.ogg")
+            throw SoundUnavailable("SoundPool refused to load res/raw/crease.mp3")
         }
         return stampLoaded
+    }
+
+    /**
+     * Wait, briefly, for the arrival sample to be decoded — then say so if it is not.
+     *
+     * **This is the buzzer fix.** `modalAppear` used to check a volatile flag and play anyway. The
+     * flag is set from a `SoundPool` callback on another thread, so the arrival path — which fires
+     * seconds after a COLD START, when the service has only just begun decoding — could reach
+     * `play()` before the decode finished. A `SoundPool` asked to play an undecoded id does not
+     * politely fail: it emits a fragment of garbage, which is heard as a buzz.
+     *
+     * It also explains why only this sound was affected. The tab-switch path plays the very same
+     * sample, but through `MainActivity` long after the app has been up, so the decode is long
+     * done. Same call, different readiness — which is exactly what Mido reported: *"other sounds
+     * work normally only the notification one"*.
+     *
+     * A bounded wait, not a hang: the arrival sound is a courtesy, and 900 ms is shorter than the
+     * gate's own latency. Past that the sample is treated as unavailable and the caller says so —
+     * it never falls back to the platform beep (the file's stated rule).
+     */
+    private fun awaitLoaded(loaded: () -> Boolean, what: String) {
+        if (loaded()) return
+        // Convert the callback into a wait. `SoundPool` fires the listener once per load, and the
+        // flag is only ever set from inside it, so a latch tick means the flag is already true.
+        creaseLatch.await(LOAD_WAIT_MS, TimeUnit.MILLISECONDS)
+        if (!loaded()) throw SoundUnavailable("$what sample not decoded within ${LOAD_WAIT_MS}ms")
     }
 
     /**
@@ -142,10 +199,12 @@ object SoundAlerts {
      *   the failure; this file never substitutes a beep.
      */
     fun stamp(ctx: Context) {
-        if (!ensureSamplesLoaded(ctx)) {
-            throw SoundUnavailable("stamp sample not decoded yet")
-        }
-        val played = stampPool?.play(stampSoundId, 0.85f * GAIN, 0.85f * GAIN, 1, 0, 1.0f) ?: 0
+        ensureSamplesLoaded(ctx)
+        // The same race exists here, one sample later; the latch is shared because the listener
+        // ticks on either decode and the check is on the specific flag.
+        awaitLoaded({ stampLoaded }, "stamp")
+        val gain = SoundLevel.gainFor(SoundLevel.STAMP_PEAK_DB, SoundLevel.STREAMS)
+        val played = stampPool?.play(stampSoundId, gain, gain, 1, 0, 1.0f) ?: 0
         if (played == 0) {
             throw SoundUnavailable("SoundPool refused to play the stamp sample")
         }

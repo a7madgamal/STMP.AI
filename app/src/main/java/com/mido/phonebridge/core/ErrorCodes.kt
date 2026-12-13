@@ -62,6 +62,13 @@ object ErrorCodes {
         // A body field this route does not know. Allowlist, not denylist — an unknown field would
         // otherwise be dropped and read by the caller as used.
         "unknown_field" to BAD_REQUEST,
+        // A private key sent to a route that generates its own. NOT stored; the caller is told so.
+        "key_not_accepted" to BAD_REQUEST,
+        // A proposed host-key pin. Refused because pinning is the phone's own first-connection act.
+        "host_key_not_accepted" to BAD_REQUEST,
+        // The route demands a fingerprint and this phone has none enrolled. Caller's side: a
+        // setting they can change, not a fault in the app — and never a 500.
+        "biometric_required" to FORBIDDEN,
         "bad_count" to BAD_REQUEST,
         "bad_package" to BAD_REQUEST,
         "bad_time_min" to BAD_REQUEST,
@@ -364,6 +371,12 @@ object ErrorCodes {
             "bridge; nothing was stored.",
         // An allowlist refusal. The caller's repair is to send only the accepted fields.
         "unknown_field" to "A body field this route does not accept; nothing ran.",
+        "key_not_accepted" to "A private key is never accepted over the bridge: this route " +
+            "generates the key pair on the phone. Nothing was stored.",
+        "host_key_not_accepted" to "The host key is pinned by the phone on the first real " +
+            "connection, so a caller cannot propose one.",
+        "biometric_required" to "This route can only be approved with a fingerprint, and none " +
+            "is enrolled on this phone. It is deliberately not approvable on a tap.",
         "bad_count" to "`count` was negative or not an integer.",
         "bad_package" to "`package` was present but empty.",
         "bad_time_min" to "`timeMin` is missing, malformed, or not a real instant.",

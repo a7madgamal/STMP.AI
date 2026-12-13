@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import android.text.InputType
 import android.view.ViewGroup
@@ -37,8 +38,30 @@ import com.mido.phonebridge.ui.showSecure
  */
 class SshActivity : Activity() {
 
+    /**
+     * The route's handover: `POST /ssh/add` answers "open the form", and this is where the form
+     * lives. Action and extras are the contract between the two.
+     *
+     * **There is no private-key extra and no fingerprint extra, and there will not be one.** The
+     * route refuses both by name (`key_not_accepted`, `host_key_not_accepted`), and a prefill that
+     * could carry either would undo the whole design in one line. `SshAddRouteSourceTest` also
+     * scans this file for them.
+     */
+    companion object {
+        const val ACTION_ADD_PREFILLED = "com.mido.phonebridge.action.SSH_ADD_PREFILLED"
+        const val EXTRA_NAME = "prefill_name"
+        const val EXTRA_HOST = "prefill_host"
+        const val EXTRA_USER = "prefill_user"
+        const val EXTRA_PORT = "prefill_port"
+        const val EXTRA_DESCRIPTION = "prefill_description"
+        const val EXTRA_CALLER = "prefill_caller"
+    }
+
     private lateinit var listContainer: LinearLayout
     private lateinit var header: TextView
+
+    /** Set while a prefill is in flight, so `onResume`'s repaint cannot race the sheet. */
+    private var prefillConsumed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -84,12 +107,73 @@ class SshActivity : Activity() {
         root.addView(scroll)
         setContentView(Theme.inset(root))
         render()
+        consumePrefill(intent)
     }
 
     override fun onResume() {
         super.onResume()
         render()
     }
+
+    /** `SINGLE_TOP`: a second offer while this screen is open arrives here, not as a new Activity. */
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumePrefill(intent)
+    }
+
+    /**
+     * Open the ordinary add sheet, prefilled with what the route offered.
+     *
+     * Consumed once and stripped, for the same reason as the secrets screen: a replayed Intent
+     * would reopen a form the human already cancelled, and a sheet they cannot get rid of is worse
+     * than no sheet.
+     */
+    private fun consumePrefill(source: Intent?) {
+        if (prefillConsumed) return
+        if (source?.action != ACTION_ADD_PREFILLED) return
+        prefillConsumed = true
+
+        val name = source.getStringExtra(EXTRA_NAME)?.trim().orEmpty()
+        val host = source.getStringExtra(EXTRA_HOST).orEmpty()
+        val user = source.getStringExtra(EXTRA_USER).orEmpty()
+        val port = source.getIntExtra(EXTRA_PORT, 22)
+        val description = source.getStringExtra(EXTRA_DESCRIPTION).orEmpty()
+        val caller = source.getStringExtra(EXTRA_CALLER)
+
+        source.action = null
+        source.removeExtra(EXTRA_NAME)
+        source.removeExtra(EXTRA_HOST)
+        source.removeExtra(EXTRA_USER)
+        source.removeExtra(EXTRA_PORT)
+        source.removeExtra(EXTRA_DESCRIPTION)
+        source.removeExtra(EXTRA_CALLER)
+
+        if (name.isEmpty()) {
+            Debug.log("ssh/add prefill ignored: no name")
+            return
+        }
+        if (!SecretVault.isUnlocked()) {
+            // The route checked the DEAD states; this is the ordinary locked case, and the only
+            // honest answer is to say so rather than open a sheet that cannot save.
+            toast("vault locked — unlock the app, then tap + Add")
+            Debug.log("ssh/add prefill refused: vault locked")
+            return
+        }
+        addDialog(
+            offeredBy = caller,
+            prefill = Prefill(name, host, user, port, description),
+        )
+    }
+
+    /** What a route offered. No key, no pin — by construction, not by convention. */
+    private class Prefill(
+        val name: String,
+        val host: String,
+        val user: String,
+        val port: Int,
+        val description: String,
+    )
 
     private fun render() {
         val unlocked = SecretVault.isUnlocked()
@@ -362,7 +446,11 @@ class SshActivity : Activity() {
      */
     private fun addRow() = addDialog()
 
-    private fun addDialog() {
+    private fun addDialog(
+        /** The caller that offered this sheet, when it came from `POST /ssh/add`. */
+        offeredBy: String? = null,
+        prefill: Prefill? = null,
+    ) {
         if (!SecretVault.isUnlocked()) {
             toast("vault locked — unlock the app first")
             return
@@ -377,6 +465,22 @@ class SshActivity : Activity() {
 
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
+        // **The sheet says where it came from.** A prefilled form that appears without a source
+        // line is indistinguishable from the human's own `+`, and the one fact they need here is
+        // that a CALLER filled it in. Neutral ink, because offering a connection is not inherently
+        // suspicious — the host and user below are what they must actually read.
+        if (prefill != null) {
+            box.addView(
+                Theme.text(
+                    this,
+                    (offeredBy?.let { "offered by $it" } ?: "offered by a caller") +
+                        " — check the host and user before saving",
+                    Theme.TEXT_DETAIL_SP,
+                    Theme.ON_SURFACE_VARIANT,
+                )
+            )
+        }
+
         // **Required first.** Everything here is required except the port, which is prefilled — so
         // the order is the order the connection is described in: what to call it, where it is, as
         // whom, and then the value that is already filled in.
@@ -387,7 +491,7 @@ class SshActivity : Activity() {
                 "- or _ only. Pick something you will recognise on an approval card.",
             example = "prod",
             required = true,
-        )
+        ).apply { if (prefill != null) setText(prefill.name) }
         val hostField = labelledField(
             box, "HOST",
             "The address of the machine to connect to — a hostname or an IP. This is what the host " +
@@ -395,21 +499,21 @@ class SshActivity : Activity() {
                 "later will be refused rather than trusted quietly.",
             example = "box.example.com",
             required = true,
-        )
+        ).apply { if (prefill != null) setText(prefill.host) }
         val userField = labelledField(
             box, "USER",
             "The account to log in as. The generated key is installed in THIS user's " +
                 "~/.ssh/authorized_keys, so the commands you run are that user's commands.",
             example = "deploy",
             required = true,
-        )
+        ).apply { if (prefill != null) setText(prefill.user) }
         val portField = labelledField(
             box, "PORT",
             "The SSH port on that machine. Almost always 22; change it only if the server listens " +
                 "somewhere else, or if it sits behind a port forward.",
             example = "22",
             inputType = InputType.TYPE_CLASS_NUMBER,
-        ).apply { setText("22") }
+        ).apply { setText((prefill?.port ?: 22).toString()) }
         // **Optional, and last, because it is the only field nobody needs to create a working
         // connection** — but it is the one that decides whether a CALLER picks the right machine.
         // A name is a label; this is what the box is for.
@@ -422,8 +526,12 @@ class SshActivity : Activity() {
                 "${SshConnection.MAX_DESCRIPTION} characters.",
             example = "The house NUC. LAN-only jobs: backups, media, local deploys.",
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE,
-        )
+        ).apply { if (prefill != null) setText(prefill.description) }
         box.addView(errorLine)
+
+        // A prefilled name must be VISIBLE, editable and focused — the 0.59.1 lesson from the
+        // secrets form: a name delivered as a silent default is a name the human cannot confirm.
+        if (prefill != null) nameField.requestFocus()
 
         // Save, returning "refused?" so the sheet stays open with every field still typed in.
         // Mido, 2026-11-04: *"a failed attempt should keep the dialog and its data for easy fix"*.

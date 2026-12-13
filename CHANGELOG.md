@@ -13,7 +13,7 @@ change from undoing it. Dates are on each heading; find a release's commit with
 `git log --oneline --grep "<version>"` — see the note below on why an entry cannot carry its own
 hash.
 
-Current build: **v0.59.1 (build 462)**.
+Current build: **v0.60.5 (build 468)**.
 
 ---
 
@@ -6128,11 +6128,51 @@ devDependencies. `node_modules/` is gitignored.
 - `CONTRACT_VERSION` 10 → 11 with `POST /secrets/add` pinned; two new coded errors classified as `BAD_REQUEST` with meanings, so neither can answer 500.
 - Tests: `SecretAddRequestTest` (each credential-shaped field as its own case), `SecretAddTest` (the decision, and that a refusal is a `Refuse` and not merely a code), `SecretAddRouteSourceTest` (a source scan: the route contains no write and the prefill carries no value extra).
 
-## 0.59.1 (build 462) — 2026-12-09 — CURRENT
+## 0.59.1 (build 462) — 2026-12-09
 - **Fixed: a route-offered form hid its own name.** The name field was disabled for any prefill (`isEnabled = existing == null && template == null`), so `POST /secrets/add` supplied the name as a silent default the human could neither see as an input nor correct — the opposite of "never silently change config". Mido, 2026-12-09: *"worked but a name wasn't suggested. make it required"*.
 - The offered name is now prefilled, **editable and focused**, so what will be saved is visible before it is saved. A template's name stays fixed, for the original reason: its docs and hosts were chosen for that one service, and renaming it would attach Todoist's hosts to a secret called something else.
 - An empty name no longer closes the dialog with a toast; it keeps the form open and says the name is required, so a typed value is not lost to a dismissal.
 - Confirmed live: `POST /secrets/add` for `todoist` raised the card, opened the form and stored the entry — `GET /secrets` now lists `todoist` with `api.todoist.com`. The route's value field was never filled.
+
+## 0.60.0 (build 463) — 2026-12-13
+- **New: `POST /ssh/add` — offers an SSH connection as a prefilled form, and creates nothing.** Takes `name`, `host`, `user`, `port`, `description`; raises a card with the caller's name; on OPEN the ordinary SSH sheet appears with every field filled, name focused, and the key pair generated only when the human taps **generate key**. Mido, 2026-12-13: *"A, just make sure it can never be automatically added and request my fingerprint regardless of gate settings"*.
+- **The fingerprint is now a route fact, not a preference.** A new `Route.requiresBiometric` is an absolute floor beside `GateFloor`, applied through a pure `BiometricFloor.requiredFor`. Until now the finger came only from `mode == PARANOID && fingerprintForModals` — a global switch — so a route could not ask for one, and relaxing the preference for one route relaxed it everywhere.
+- **No exception tap can relax it later.** `ApprovalGate.exceptionOfferFor` returns null for such a route: the tap writes a DONT_DISTURB rule for that `plugin × verb`, which would let every future card be approved without a scan. Same guard, and the same reason, as the existing `needsPassword` case.
+- **No finger enrolled now refuses** with `biometric_required` (403), decided before the card. Without it the modal blocks APPROVE forever and the caller reads `approval_timeout` as a human ignoring them.
+- **No key material and no pin, in either direction.** `privateKey`/`key`/`pem`/`identity`/`passphrase`/`password`/`secret` → `key_not_accepted`; `hostKeyFingerprint`/`trustHostKey` → `host_key_not_accepted`. Both are refusals by name rather than unknown fields, so a caller that sends one is told why. The prefill Intent carries neither, and `SshAddRouteSourceTest` scans for both.
+- The card leads with **`user@host:port`**, labels the description *"the caller says"* after it, and says **"this creates a NEW key pair on this phone"** — approving is installing a credential, not editing a connection.
+- `CONTRACT_VERSION` 11 → 12 with `POST /ssh/add` pinned; three new coded errors classified with meanings.
+- Tests: `SshAddRequestTest`, `SshAddTest`, `SshAddRouteSourceTest`, `BiometricFloorTest` (the three mechanisms, each pinned separately, including that an ordinary route still gets its exception offer so the test cannot pass by the feature being dead).
+
+## 0.60.1 (build 464) — 2026-12-13
+- **Fixed: `POST /ssh/add` was advertised in `/help` and unreachable.** `POST /ssh/{name}` matched the path first and answered `bad_request: missing required 'command'` — the route was registered, listed, and never got the request. Reported live: *"try it"* → `missing required 'command'`.
+- **The fix is in the resolver, not in the SSH plugin.** Registration order decided between a template and a literal, which is a bug waiting for the second collision (`GET /secrets/{name}` versus a future `GET /secrets/summary` would trade the same blow). `PluginRegistry.resolve` now applies the standard routing rule: **a literal segment is a more specific claim than a placeholder**, so an exact path wins whatever its registration order, and among templates the one with more literal segments wins.
+- Why no test caught it: the collision needs TWO plugins — a template and a literal that fits it — so every test of either route alone passed. `RouteSpecificityTest` now pins the precedence, including the exact failing order (template registered first), and that a template still serves a real name.
+- `PluginRegistry.unregister` added for test fixtures only; nothing in the app unregisters, because a plugin being switched off is `plugin_disabled`, not absence.
+
+## 0.60.2 (build 465) — 2026-12-13
+- **Fixed: `GET /logs` returned an unreadable blob instead of log lines.** The body was 545 bytes beginning `--------- beginning of (HKS)…` — **`logcat -d` output with an empty body**, not a log. Android has shown an app only its own UID's entries since 4.1, so on this device `logcat -d -t N` printed its section separator and stopped. A 200 that contained nothing is the worst shape a diagnostic can fail in, and it blocked the lifecycle diagnosis for days: *"fetch logs"* (2026-12-09), then *"fix the fucking logs! what do you blob?"* (2026-12-13).
+- **The route now reads the app's own ring buffer** (`Debug`), which is the same log the on-screen Log screen shows, in order, with the repeat coalescing that makes a 200-entry ring survive a chatty surface. Two independent causes, and both are addressed: the source was wrong, and `-t N` cannot widen a buffer that already returned nothing.
+- `LogText` is the pure part: separators are not log lines, a line legitimately starting with dashes is NOT dropped, the empty-ring placeholder `(no log yet)` is not a line either, and an empty answer from a running app now carries a `hint` saying the route is reading the wrong source — the distinction the blob hid.
+- The reply gains `source: "debug-ring"`, so a caller never has to guess which buffer it is reading.
+- Tests: `LogTextTest`, including the exact separator from the broken response and the placeholder case (which failed first and was fixed in the source, not the test).
+
+## 0.60.3 (build 466) — 2026-12-13
+- **Fixed: the notification sound was "corrupt like a broken buzzer signal".** The audio files were never broken — `crease.ogg` peaks at -9.2 dBFS, `stamp.ogg` at -1.7, both valid Vorbis, both a second long. The crackle was **polyphony**: one `SoundPool` with `maxStreams = 2` playing two transients (the arrival crease and the decision stamp) at hand-picked fixed gains, which sum in the output stage and clip — and a clipped transient is exactly a buzzer.
+- **Per-sample headroom, computed rather than guessed.** New `SoundLevel.gainFor(peakDb, streams)` takes the sample's measured peak and divides 96% of full scale by it and by the number of streams, then applies the master gain. The old numbers (0.7, 0.85) had no relationship to either the sample or the pool size — which is how they drifted in the first place.
+- **Four stream slots, not two.** The arrival and the verdict are different events a fast human can produce within a second; with two slots the second stole the first's stream and the cut sounded like a glitch, or was dropped and sounded like a slow app.
+- The existing `SoundGainTest` said "no sound call passes a literal volume" and checked for the token `GAIN`; that would have forbidden the fix, so it now asserts what it actually meant — no NUMERIC literal, and both channels the same expression, so a cue cannot play in one ear.
+- Tests: `SoundLevelTest` (the clipping arithmetic at every stream count, gain falls as peaks rise, bounds, and that the recorded peaks are plausible so a replaced asset cannot keep a stale number).
+
+## 0.60.4 (build 467) — 2026-12-13
+- **Logs hold more, and return less by default.** Mido, 2026-12-13: *"increase logs max to 1000, by default show 100 unless a param asks for more"*. `Debug.MAX` 200 → 1000; `GET /logs` defaults to **100** and accepts `?lines=` up to the ring's capacity.
+- **Two numbers that look like one and are not:** the ring is how much history EXISTS, `lines` is how much comes BACK. The route's ceiling is now derived from `Debug.MAX` rather than a second hard-coded 500 — a 500 beside a 1000-entry buffer would refuse requests the buffer could serve, which is the drift this codebase keeps paying for. `LogSizesTest` pins all three facts.
+- Also in this build: the arrival sound waits for its sample to decode instead of playing over it (`SoundLoadRaceTest`, `SoundAlerts.awaitLoaded`), and per-sample gain from measured peaks with 4 stream slots.
+
+## 0.60.5 (build 468) — 2026-12-13 — CURRENT
+- **The arrival sound is now an mp3.** `res/raw/crease.ogg` → `crease.mp3` (LAME q4, 44.1 kHz mono, 10 KB vs 13 KB). Mido, 2026-12-13: *"make it an mp3"*. The ogg was valid and measured clean, so this is a decoder-path change rather than a fix with a proven cause — recorded as such, because two earlier sound changes went in on theories (clipping, then a decode race) and neither was confirmed by evidence from the phone.
+- Everything else is unchanged: the sample still plays through `SoundAlerts.modalAppear` with the per-sample gain from `SoundLevel`, the decode wait from `awaitLoaded`, and four stream slots.
+- The source-scan tests still pin the rule that a sample must not be played before it decodes; only the file name and its codec moved.
 
 ## Keeping this file honest
 

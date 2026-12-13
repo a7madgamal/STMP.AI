@@ -33,9 +33,14 @@ class SoundGainTest {
                 .filter { it.contains(".play(") }
             assertTrue("$file should contain a play() call", lines.isNotEmpty())
             for (line in lines) {
+                // No NUMERIC literal as the volume: it must come from a named gain, whether the
+                // master GAIN or a per-sample SoundLevel.gainFor(...). A bare 0.35 is the drift
+                // this pins against.
+                val vol = line.substringAfter(".play(").substringBefore(")")
+                    .split(",").getOrNull(1)?.trim().orEmpty()
                 assertTrue(
                     "$file passes a literal gain, so a future change will miss it:\n$line",
-                    line.contains("GAIN"),
+                    vol.isNotEmpty() && vol.toFloatOrNull() == null,
                 )
             }
         }
@@ -67,9 +72,15 @@ class SoundGainTest {
                     val args = line.substringAfter(".play(").substringBefore(")")
                     val parts = args.split(",").map { it.trim() }
                     assertTrue("a play() call should have at least 3 args:\n$line", parts.size >= 3)
+                    // **The channel check is about EQUALITY, not about the name.** The original
+                    // scan looked for the token `GAIN`, which was right when one constant covered
+                    // every sample — but per-sample headroom (SoundLevel.gainFor) means the gain
+                    // now comes from a local, and a name test would forbid the fix. What must stay
+                    // true is the thing that matters: both channels are the same expression, so a
+                    // cue cannot play in one ear.
                     assertTrue(
                         "left and right must be the same expression:\n$line",
-                        parts[1].contains("GAIN") && parts[1] == parts[2],
+                        parts[1] == parts[2],
                     )
                 }
         }

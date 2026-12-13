@@ -322,6 +322,24 @@ data class Route(
      * still works on a wedged phone, and the rich diagnostics can afford to demand a tap.
      */
     val minMode: Mode? = null,
+    /**
+     * This route can only be approved with a LIVE FINGER, whatever the gate preference says.
+     *
+     * **Why a second flag rather than a stricter [minMode].** `minMode = PARANOID` forces the modal,
+     * but the biometric itself is a global preference (`policy.fingerprintForModals`) — so a route
+     * could get its modal and still be approved on a plain tap, and the human could relax that for
+     * every route at once while trying to relax it for one. Mido, 2026-12-13, on the SSH add route:
+     * *"request my fingerprint regardless of gate settings"*.
+     *
+     * A true here is an ABSOLUTE floor, applied beside [GateFloor] so it cannot be lowered by a
+     * rule, a preference, or a `WHITELIST` exception tap (`ApprovalGate.exceptionOfferFor` returns
+     * null for such a route for exactly that reason).
+     *
+     * The route must ALSO refuse pre-gate when no finger is enrolled — otherwise the modal blocks
+     * APPROVE forever and the caller sees `approval_timeout`, which reads as a human ignoring them.
+     * See `SshAdd.decide`.
+     */
+    val requiresBiometric: Boolean = false,
     val handler: suspend (Req) -> Resp
 ) {
     /**

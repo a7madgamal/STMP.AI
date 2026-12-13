@@ -55,6 +55,20 @@ object PluginRegistry {
     @Synchronized
     fun get(id: String): Plugin? = plugins[id]
 
+    /**
+     * Forget a plugin and its routes.
+     *
+     * **Test-only, and deliberately not used by the app.** The registry is a process-wide object
+     * with no scoping, so a test that registers a fixture leaves it behind for whatever runs next;
+     * `RouteSpecificityTest` needs to unregister its own fakes. Nothing in the app ever unregisters:
+     * a plugin being switched off is `plugin_disabled`, not absence — see [isEnabled].
+     */
+    @Synchronized
+    fun unregister(id: String) {
+        plugins.remove(id)
+        routes.removeAll { it.first.id == id }
+    }
+
     /** All scopes required by all registered plugins (used for consent). */
     @Synchronized
     fun allScopes(): List<String> = plugins.values.flatMap { it.scopes }.distinct()
@@ -66,12 +80,31 @@ object PluginRegistry {
     @Synchronized
     fun resolve(method: String, path: String): Resolved? {
         val reqSegs = path.trim('/').split('/')
+
+        /**
+         * **An exact path beats a template, whatever the registration order.**
+         *
+         * `POST /ssh/{name}` matches any single segment, so `POST /ssh/add` was captured by the
+         * EXECUTE route and answered `missing required 'command'` — the new route was registered
+         * and advertised in `/help`, and unreachable. It only failed once both existed, which is
+         * why no test saw it: the collision needs two plugins.
+         *
+         * Registration order decided it before, which is a bug waiting for the second collision
+         * (`GET /secrets/{name}` and a future `GET /secrets/summary` would trade the same blow).
+         * A literal segment is a MORE SPECIFIC claim than a placeholder, so it wins — the
+         * standard routing rule, and the only one that makes a route's reachability independent of
+         * who registered first.
+         */
+        var templateMatch: Resolved? = null
+        var templateScore = -1
+
         for ((plugin, route) in routes) {
             if (!route.method.equals(method, ignoreCase = true)) continue
             val tplSegs = route.path.trim('/').split('/')
             if (tplSegs.size != reqSegs.size) continue
             val params = HashMap<String, String>()
             var match = true
+            var literals = 0
             for (i in tplSegs.indices) {
                 val t = tplSegs[i]
                 val a = reqSegs[i]
@@ -79,11 +112,19 @@ object PluginRegistry {
                     t.startsWith("{") && t.endsWith("}") ->
                         params[t.substring(1, t.length - 1)] = a
                     t != a -> { match = false; break }
+                    else -> literals++
                 }
             }
-            if (match) return Resolved(plugin, route, params)
+            if (!match) continue
+            // Fully literal: the most specific claim there is. Return at once.
+            if (literals == tplSegs.size) return Resolved(plugin, route, params)
+            // Otherwise remember the MOST LITERAL template, so `/{a}/x` beats `/{a}/{b}`.
+            if (literals > templateScore) {
+                templateScore = literals
+                templateMatch = Resolved(plugin, route, params)
+            }
         }
-        return null
+        return templateMatch
     }
 
     /** Cheap check used before parsing: does the path prefix belong to us? */

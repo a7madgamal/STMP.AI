@@ -9,7 +9,17 @@ import java.util.Locale
  * Tiny ring-buffer logger rendered on-screen so we can debug without adb.
  */
 object Debug {
-    private const val MAX = 200
+    /**
+     * Ring capacity, raised 200 → 1000.
+     *
+     * 200 entries is a few seconds of a chatty surface, and the coalescing that keeps one line from
+     * evicting the rest also means a burst can hide the line you wanted. 1000 costs ~100 KB of
+     * strings, which is nothing next to being able to answer "what happened before this".
+     *
+     * **Not the same number as the route's default.** `GET /logs` returns 100 by default and takes
+     * `?lines=` up to this cap — the buffer is how much is KEPT, `lines` is how much is RETURNED.
+     */
+    const val MAX = 1000
     private val lines = ArrayDeque<String>()
     private val fmt = SimpleDateFormat("HH:mm:ss", Locale.US)
 

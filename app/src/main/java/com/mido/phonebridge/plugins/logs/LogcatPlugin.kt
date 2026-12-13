@@ -84,63 +84,45 @@ class LogcatPlugin(private val ctx: Context) : Plugin {
     }
 
     private fun read(lines: Int, filter: String?): Resp {
-        val output = try {
-            dumpLogcat(lines)
-        } catch (e: Exception) {
-            // A real failure, never "there were no logs": an empty log is a successful
-            // read of nothing, and the two must not collapse.
-            return Resp.error(500, "logcat_failed", e.message ?: "could not run logcat")
+        // **THE APP'S OWN RING BUFFER, not `logcat`.**
+        //
+        // `logcat -d` was the source and it is what produced the blob: the body began with
+        // `--------- beginning of (HKS)…` and contained no log lines. Android shows an app only
+        // its own UID's entries since 4.1, so on this device `logcat -d` returns the separator
+        // block with an empty body — a 200 that means nothing, which cost days of diagnosis
+        // ("what do you blob?"). `Debug` already keeps the lines this app writes, in order, with
+        // the repeat coalescing that lets a 200-entry ring survive a chatty surface.
+        val all = LogText.keep(com.mido.phonebridge.Debug.dump())
+        val kept = LogText.filter(all, filter)
+        // The tail AFTER filtering, so `lines=50` means the last 50 entries actually available.
+        val tail = if (kept.size > lines) kept.takeLast(lines) else kept
+
+        val body = JSONObject()
+            .put("lines", tail.size)
+            .put("returned", tail.size)
+            .put("totalCaptured", all.size)
+            .put("filter", filter ?: JSONObject.NULL)
+            .put("truncated", kept.size > lines)
+            .put("source", SOURCE)
+            .put("log", tail.joinToString("\n"))
+        if (LogText.looksBroken(all.size, appHasRun = true)) {
+            body.put("hint", LogText.brokenHint())
         }
-
-        val all = output.split('\n').filter { it.isNotBlank() }
-        val kept = if (filter.isNullOrBlank()) all else all.filter { it.contains(filter) }
-
-        return Resp.ok(
-            JSONObject()
-                .put("lines", kept.size)
-                .put("returned", kept.size)
-                .put("totalCaptured", all.size)
-                .put("filter", filter ?: JSONObject.NULL)
-                // True when the READ hit the character cap, not when the filter hid
-                // lines — a filtered-down answer is complete for its query.
-                .put("truncated", output.length >= MAX_CHARS)
-                .put("log", kept.joinToString("\n"))
-        )
-    }
-
-    /**
-     * Run `logcat -d` and read at most [MAX_CHARS].
-     *
-     * The cap is enforced DURING the read rather than after, so a pathological log
-     * cannot be buffered into the heap first and then trimmed. The wait is bounded
-     * too: a `logcat` that hangs must not hold a server thread forever.
-     */
-    private fun dumpLogcat(lines: Int): String {
-        val pb = ProcessBuilder("logcat", "-d", "-t", lines.toString(), "-v", "time")
-        pb.redirectErrorStream(true)
-        val process = pb.start()
-
-        val text = process.inputStream.bufferedReader().use { reader ->
-            val sb = StringBuilder()
-            val buf = CharArray(8192)
-            while (sb.length < MAX_CHARS) {
-                val read = reader.read(buf)
-                if (read <= 0) break
-                sb.append(buf, 0, read)
-            }
-            sb.toString()
-        }
-
-        if (!process.waitFor(WAIT_SECONDS, TimeUnit.SECONDS)) {
-            process.destroyForcibly()
-        }
-        return text
+        return Resp.ok(body)
     }
 
     private companion object {
-        const val DEFAULT_LINES = 200
-        const val MAX_LINES = 500
-        const val MAX_CHARS = 256 * 1024
-        const val WAIT_SECONDS = 5L
+        /**
+         * **100 by default, more on request.**
+         *
+         * Mido, 2026-12-13: *"increase logs max to 1000, by default show 100 unless a param asks for
+         * more"*. The default is what a diagnosis reads at a glance; the ceiling is what the ring
+         * can actually hold, so `?lines=` cannot promise entries that were already evicted.
+         */
+        const val DEFAULT_LINES = 100
+        const val MAX_LINES = com.mido.phonebridge.Debug.MAX
+
+        /** Named in the body, so a caller never guesses which source it is reading. */
+        const val SOURCE = "debug-ring"
     }
 }
